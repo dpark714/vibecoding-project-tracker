@@ -103,10 +103,27 @@ The tracker probably doesn't need a logo, but it does need a name and a wordmark
 
 To keep design tight, the following are explicitly not part of `design-done`:
 
-- A dark mode toggle. Pick one mode and ship it.
-- Multiple themes. One brand, applied consistently.
+- ~~A dark mode toggle. Pick one mode and ship it.~~ Added in M12 secret-sauce (see §8).
+- ~~Multiple themes. One brand, applied consistently.~~ Added in M12 secret-sauce (see §8).
 - Animations beyond a 200 ms fade on toast notifications.
 - A custom icon set. Use [Lucide icons](https://lucide.dev) via Tailwind classes if you need any.
+
+## 8. Themes (M12 secret-sauce)
+
+Three themes, switched from the sidebar and saved in the browser. The §2 palette above is **Calm**, the default. Task-type and due-state colors stay the same in every theme; only surfaces, text, borders and the brand pair change.
+
+| Token | Calm | Sunny (lively light) | Night Owl (dark) |
+|---|---|---|---|
+| `brand-primary` | #4A42DB | #FF4F7B | #8C84FF |
+| `brand-accent` | #0F766E | #00A39B | #F2B544 |
+| `surface-page` | #F7F7F8 | #F4F8FF | #0D1424 |
+| `surface-card` | #FFFFFF | #FFFFFF | #152036 |
+| `text-primary` | #18181B | #1B2559 | #E8ECF5 |
+| `text-muted` | #6B6B76 | #5B6690 | #8C98B3 |
+
+- **Sunny:** an airy blue page with a bubblegum-pink primary, plus a smiling sun in the sidebar.
+- **Night Owl:** deep navy with a lamp-amber accent, plus an owl still working at its laptop in the sidebar.
+- The values live as CSS variables in `src/index.css`; `tailwind.config.js` maps the tokens to them.
 
 ---
 

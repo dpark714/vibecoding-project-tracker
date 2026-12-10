@@ -48,10 +48,11 @@ export const STAGES = [
 export const TEAM = ['Dahyeon', 'Claude', 'Antigravity'];
 
 // M7 task-owner — one avatar color per teammate (full class names so Tailwind keeps them).
+// Fixed per person (not themed), so a teammate keeps the same color in every theme.
 const TEAM_COLORS = {
-  Dahyeon: 'bg-brand-primary text-white',
+  Dahyeon: 'bg-[#4A42DB] text-white',
   Claude: 'bg-orange-500 text-white',
-  Antigravity: 'bg-brand-accent text-white',
+  Antigravity: 'bg-[#0F766E] text-white',
 };
 
 const initials = (name) =>
@@ -62,9 +63,147 @@ const initials = (name) =>
     .slice(0, 2)
     .toUpperCase();
 
+/* ---------------------------------------------------------------------------
+ * M12 secret-sauce — gamification. Everything is derived from tasks; the only
+ * stored facts are `completedAt` / `completedBy`, stamped when a task hits Done.
+ * ------------------------------------------------------------------------ */
+export const POINTS = { feature: 10, bug: 15, onTime: 5, context: 3, badge: 10 };
+const POINTS_PER_LEVEL = 50;
+const LEVEL_TITLES = ['Prompt Rookie', 'Vibe Apprentice', 'Flow Builder', 'Ship Captain', 'Vibe Legend'];
+
+/** When and by whom a Done task was finished (older tasks fall back gracefully). */
+function completionOf(t) {
+  if (t.status !== 'done') return null;
+  const at = t.completedAt ?? t.updatedAt ?? `${t.createdDate}T12:00:00`;
+  return { at, by: t.completedBy ?? t.assignee };
+}
+
+const hasBriefing = (t) => Boolean(t.context) && cleanContext(t.context).length > 0;
+
+/** Points one finished task earns, with the reasons (for toasts and the feed). */
+function taskPoints(t, completion = completionOf(t)) {
+  if (!completion) return { total: 0, parts: [] };
+  const parts = [{ label: t.type === 'bug' ? 'bug closed' : 'feature shipped', pts: POINTS[t.type] ?? POINTS.feature }];
+  const finishedOn = new Date(completion.at).toLocaleDateString('en-CA');
+  if (t.dueDate && finishedOn <= t.dueDate) parts.push({ label: 'on time', pts: POINTS.onTime });
+  if (hasBriefing(t)) parts.push({ label: 'briefing written', pts: POINTS.context });
+  return { total: parts.reduce((n, p) => n + p.pts, 0), parts };
+}
+
+const BADGES = [
+  {
+    id: 'bug-slayer',
+    name: 'Bug Slayer',
+    rule: 'Most bugs closed',
+    value: (s) => s.bugs || null,
+    better: 'high',
+    fmt: (n) => `${n} bug${n === 1 ? '' : 's'} closed`,
+  },
+  {
+    id: 'speed-runner',
+    name: 'Speed Runner',
+    rule: 'Fastest average time from created to done',
+    value: (s) => s.cycleAvg,
+    better: 'low',
+    fmt: (d) => (d < 1 ? `${Math.max(1, Math.round(d * 24))} h average` : `${d.toFixed(1)} days average`),
+  },
+  {
+    id: 'deadline-hunter',
+    name: 'Deadline Hunter',
+    rule: 'Most tasks finished on or before the due date',
+    value: (s) => s.onTime || null,
+    better: 'high',
+    fmt: (n) => `${n} on time`,
+  },
+  {
+    id: 'context-keeper',
+    name: 'Context Keeper',
+    rule: 'Most tasks with a written briefing',
+    value: (s) => s.briefings || null,
+    better: 'high',
+    fmt: (n) => `${n} briefing${n === 1 ? '' : 's'}`,
+  },
+  {
+    id: 'night-owl',
+    name: 'Night Owl',
+    rule: 'Most tasks finished between 10 pm and 5 am',
+    value: (s) => s.lateFinishes || null,
+    better: 'high',
+    fmt: (n) => `${n} late finish${n === 1 ? '' : 'es'}`,
+  },
+];
+
+/** Per-teammate stats, badges, points and levels, plus a feed of recent wins. */
+function computeLeaderboard(tasks) {
+  const stats = Object.fromEntries(
+    TEAM.map((name) => [
+      name,
+      { name, taskPoints: 0, done: 0, bugs: 0, onTime: 0, briefings: 0, lateFinishes: 0, cycleDays: [], badges: [] },
+    ]),
+  );
+  const wins = [];
+
+  for (const t of tasks) {
+    if (stats[t.assignee] && hasBriefing(t)) stats[t.assignee].briefings += 1;
+    const c = completionOf(t);
+    if (!c || !stats[c.by]) continue;
+    const s = stats[c.by];
+    const pts = taskPoints(t, c);
+    s.taskPoints += pts.total;
+    s.done += 1;
+    if (t.type === 'bug') s.bugs += 1;
+    if (pts.parts.some((p) => p.label === 'on time')) s.onTime += 1;
+    const at = new Date(c.at);
+    if (at.getHours() >= 22 || at.getHours() < 5) s.lateFinishes += 1;
+    s.cycleDays.push(Math.max(0, (at - parseISODate(t.createdDate)) / 86_400_000));
+    wins.push({ task: t, ...c, points: pts.total });
+  }
+
+  for (const s of Object.values(stats)) {
+    s.cycleAvg = s.cycleDays.length ? s.cycleDays.reduce((a, b) => a + b, 0) / s.cycleDays.length : null;
+  }
+
+  // Each badge goes to whoever leads that stat (ties share it).
+  const holders = {};
+  for (const b of BADGES) {
+    const values = Object.values(stats)
+      .map((s) => ({ name: s.name, v: b.value(s) }))
+      .filter((x) => x.v != null);
+    if (!values.length) {
+      holders[b.id] = { names: [], value: null };
+      continue;
+    }
+    const best = b.better === 'low' ? Math.min(...values.map((x) => x.v)) : Math.max(...values.map((x) => x.v));
+    const names = values.filter((x) => x.v === best).map((x) => x.name);
+    names.forEach((n) => stats[n].badges.push(b.id));
+    holders[b.id] = { names, value: best };
+  }
+
+  const ranking = Object.values(stats)
+    .map((s) => {
+      const points = s.taskPoints + s.badges.length * POINTS.badge;
+      const level = Math.floor(points / POINTS_PER_LEVEL) + 1;
+      return {
+        ...s,
+        points,
+        level,
+        title: LEVEL_TITLES[Math.min(level - 1, LEVEL_TITLES.length - 1)],
+        progress: (points % POINTS_PER_LEVEL) / POINTS_PER_LEVEL,
+        toNext: POINTS_PER_LEVEL - (points % POINTS_PER_LEVEL),
+      };
+    })
+    .sort((a, b) => b.points - a.points || b.done - a.done || a.name.localeCompare(b.name));
+
+  wins.sort((a, b) => new Date(b.at) - new Date(a.at));
+  return { ranking, holders, wins: wins.slice(0, 8) };
+}
+
+/* M12 — WIP limits: soft caps per column. Over the cap, the column warns. */
+export const WIP_LIMITS = { 'in-progress': 3, review: 2 };
+
 /** Round initials avatar for a teammate. */
 function Avatar({ name, size = 'md' }) {
-  const sizes = { sm: 'h-6 w-6 text-[10px]', md: 'h-7 w-7 text-xs', lg: 'h-9 w-9 text-sm' };
+  const sizes = { xs: 'h-5 w-5 text-[9px]', sm: 'h-6 w-6 text-[10px]', md: 'h-7 w-7 text-xs', lg: 'h-9 w-9 text-sm' };
   return (
     <span
       title={name}
@@ -102,6 +241,20 @@ export function useLocalStorage(key, initialValue) {
     }
   }, [key, value]);
 
+  // M12 live collaboration — another window changed this key: take its value.
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key !== key || e.newValue == null) return;
+      try {
+        setValue(JSON.parse(e.newValue));
+      } catch {
+        /* ignore malformed values */
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [key]);
+
   return [value, setValue];
 }
 
@@ -111,6 +264,14 @@ const offsetISO = (days) => {
   const d = new Date();
   d.setDate(d.getDate() + days);
   return d.toLocaleDateString('en-CA');
+};
+
+// Local date/time `days` from today at hh:mm, as an ISO timestamp.
+const offsetTimeISO = (days, hh, mm) => {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  d.setHours(hh, mm, 0, 0);
+  return d.toISOString();
 };
 
 const SEED_TASKS = [
@@ -123,6 +284,8 @@ const SEED_TASKS = [
     assignee: 'Dahyeon',
     dueDate: offsetISO(-1), // done → neutral, even though it's past due
     createdDate: offsetISO(-2),
+    completedAt: offsetTimeISO(-1, 16, 20),
+    completedBy: 'Dahyeon',
   },
   {
     id: 't2',
@@ -167,6 +330,18 @@ const SEED_TASKS = [
     dueDate: offsetISO(5), // > 2 days out → safe
     createdDate: offsetISO(0),
   },
+  {
+    id: 't5',
+    title: 'Fix Copy Context wrapping on Done cards',
+    description: 'The long due chip pushed the button onto a broken second line.',
+    type: 'bug',
+    status: 'done',
+    assignee: 'Claude',
+    dueDate: offsetISO(0),
+    createdDate: offsetISO(-1),
+    completedAt: offsetTimeISO(0, 1, 30), // a 1:30 am finish → Night Owl
+    completedBy: 'Claude',
+  },
 ];
 
 // Today's date as 'YYYY-MM-DD' in the user's local timezone.
@@ -195,18 +370,18 @@ const shortDate = (iso) =>
 export const DUE_STYLES = {
   safe: {
     card: 'border-zinc-200 bg-surface-card',
-    chip: 'bg-due-safe/10 text-green-800',
+    chip: 'bg-due-safe/15 text-chip-safe',
     dot: 'bg-due-safe',
   },
   warning: {
-    card: 'border-due-warning bg-amber-50',
-    chip: 'bg-due-warning/20 text-amber-800',
+    card: 'border-due-warning bg-tint-warning',
+    chip: 'bg-due-warning/20 text-chip-warning',
     dot: 'bg-due-warning',
   },
   overdue: {
-    card: 'border-due-overdue bg-red-50',
+    card: 'border-due-overdue bg-tint-overdue',
     chip: 'bg-due-overdue text-white',
-    dot: 'bg-white',
+    dot: 'bg-surface-card',
   },
   neutral: {
     card: 'border-zinc-200 bg-surface-card opacity-70',
@@ -406,7 +581,7 @@ function TypeBadge({ type, className = '' }) {
 }
 
 const inputClass =
-  'mt-1 w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm text-ink-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/30';
+  'mt-1 w-full rounded-md border border-zinc-200 bg-surface-card px-3 py-2 text-sm text-ink-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/30';
 const labelClass = 'block text-xs font-medium text-ink-muted';
 
 /**
@@ -452,7 +627,7 @@ function TaskModal({ task, today, onSave, onDelete, onCopy, onClose }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <form
@@ -460,7 +635,7 @@ function TaskModal({ task, today, onSave, onDelete, onCopy, onClose }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="task-modal-title"
-        className={`max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border-t-4 ${typeStyle(form.type).topStripe} bg-white p-6 shadow-lg`}
+        className={`max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border-t-4 ${typeStyle(form.type).topStripe} bg-surface-card p-6 shadow-lg`}
       >
         <div className="mb-4 flex items-center gap-2">
           <TypeBadge type={form.type} />
@@ -592,7 +767,7 @@ function TaskModal({ task, today, onSave, onDelete, onCopy, onClose }) {
                 <select
                   value={form.contextTool ?? ''}
                   onChange={set('contextTool')}
-                  className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs text-ink-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/30"
+                  className="rounded-md border border-zinc-200 bg-surface-card px-2 py-1 text-xs text-ink-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/30"
                 >
                   <option value="">— optional —</option>
                   {CONTEXT_TOOLS.map((tool) => (
@@ -650,7 +825,7 @@ function TaskModal({ task, today, onSave, onDelete, onCopy, onClose }) {
               <button
                 type="button"
                 onClick={() => setConfirmingDelete(true)}
-                className="rounded-md px-3 py-2 text-sm text-red-600 hover:bg-red-50"
+                className="rounded-md px-3 py-2 text-sm text-red-600 hover:bg-tint-overdue"
               >
                 Delete
               </button>
@@ -806,7 +981,7 @@ function CopyContextButton({ onCopy, className = '' }) {
   );
 }
 
-function TaskCard({ task, today, onOpen, onHandOff, onCopy, highlighted }) {
+function TaskCard({ task, today, onOpen, onHandOff, highlighted }) {
   const [dragging, setDragging] = useState(false);
   const due = dueInfo(task, today);
   const dueCard = due ? DUE_STYLES[due.state].card : 'border-zinc-200 bg-surface-card';
@@ -820,7 +995,11 @@ function TaskCard({ task, today, onOpen, onHandOff, onCopy, highlighted }) {
         setDragging(true);
       }}
       onDragEnd={() => setDragging(false)}
-      className={`cursor-grab rounded-lg border border-l-4 ${dueCard} ${typeStyle(task.type).stripe} transition active:cursor-grabbing ${
+      // Clicking anywhere on the card opens it, except on its own controls (hand-off).
+      onClick={(e) => {
+        if (!e.target.closest('button, select, a')) onOpen(task);
+      }}
+      className={`cursor-pointer rounded-lg border border-l-4 ${dueCard} ${typeStyle(task.type).stripe} transition active:cursor-grabbing ${
         dragging ? 'rotate-2 opacity-60 shadow-md' : 'hover:shadow-sm'
       } ${highlighted ? 'ring-2 ring-brand-primary ring-offset-1' : ''}`}
     >
@@ -834,15 +1013,16 @@ function TaskCard({ task, today, onOpen, onHandOff, onCopy, highlighted }) {
         <TypeBadge type={task.type} />
       </button>
 
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pb-2">
-        <DueChip info={due} />
-        <CopyContextButton onCopy={() => onCopy(task)} className="-mr-1.5 ml-auto" />
-      </div>
+      {due && (
+        <div className="px-3 pb-2">
+          <DueChip info={due} />
+        </div>
+      )}
 
       {/* Owner + hand-off. */}
-      <div className="flex items-center justify-between gap-2 px-3 pb-3">
-        <span className="flex shrink-0 items-center gap-2">
-          <Avatar name={task.assignee} />
+      <div className="flex items-center justify-between gap-1.5 px-3 pb-3">
+        <span className="flex shrink-0 items-center gap-1.5">
+          <Avatar name={task.assignee} size="sm" />
           <span className="text-xs font-medium text-ink-primary">{task.assignee}</span>
         </span>
         <select
@@ -851,7 +1031,7 @@ function TaskCard({ task, today, onOpen, onHandOff, onCopy, highlighted }) {
           onChange={(e) => e.target.value && onHandOff(task.id, e.target.value)}
           className="min-w-0 max-w-[7.5rem] cursor-pointer truncate rounded-md border border-transparent bg-transparent py-1 pl-1 pr-0 text-xs text-ink-muted hover:border-zinc-200 hover:bg-zinc-50 focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/30"
         >
-          <option value="">Hand off to…</option>
+          <option value="">Hand off</option>
           {TEAM.filter((name) => name !== task.assignee).map((name) => (
             <option key={name} value={name}>
               {name}
@@ -869,7 +1049,9 @@ function TaskCard({ task, today, onOpen, onHandOff, onCopy, highlighted }) {
  */
 function DrivingStrip({ tasks, onOpen }) {
   return (
-    <section aria-label="Who's driving what" className="mb-6 grid grid-cols-1 gap-3 md:grid-cols-3">
+    <section id="team" aria-labelledby="team-title" className="scroll-mt-20">
+      <SectionHeader id="team-title" title="Team" meta="What each teammate is driving right now" />
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
       {TEAM.map((name) => {
         const mine = tasks.filter((t) => t.assignee === name);
         const driving = mine.filter((t) => t.status === 'in-progress');
@@ -907,6 +1089,7 @@ function DrivingStrip({ tasks, onOpen }) {
           </div>
         );
       })}
+      </div>
     </section>
   );
 }
@@ -1025,7 +1208,7 @@ function AnchorCard({ anchor, onSave }) {
               setInvalid(false);
             }
           }}
-          className={`min-w-0 flex-1 truncate rounded-md border bg-white px-2 py-1.5 text-xs text-ink-primary placeholder:text-ink-muted focus:outline-none focus:ring-2 ${
+          className={`min-w-0 flex-1 truncate rounded-md border bg-surface-card px-2 py-1.5 text-xs text-ink-primary placeholder:text-ink-muted focus:outline-none focus:ring-2 ${
             invalid
               ? 'border-due-overdue focus:ring-due-overdue/30'
               : 'border-zinc-200 focus:border-brand-primary focus:ring-brand-primary/30'
@@ -1058,16 +1241,8 @@ function AnchorCard({ anchor, onSave }) {
 function AnchorBoard({ anchors, onSave }) {
   const done = anchors.filter((a) => a.url).length;
   return (
-    <section
-      aria-label="Project deliverables"
-      className="sticky top-0 z-30 -mx-6 mb-6 border-b border-zinc-200 bg-surface-page/95 px-6 py-3 backdrop-blur"
-    >
-      <div className="mb-2 flex items-baseline justify-between">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-primary">Deliverables</h2>
-        <span className="text-xs text-ink-muted">
-          {done}/{anchors.length} linked
-        </span>
-      </div>
+    <section id="deliverables" aria-labelledby="deliverables-title" className="scroll-mt-20">
+      <SectionHeader id="deliverables-title" title="Deliverables" meta={`${done} of ${anchors.length} linked`} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {anchors.map((anchor) => (
           <AnchorCard key={anchor.id} anchor={anchor} onSave={onSave} />
@@ -1075,6 +1250,807 @@ function AnchorBoard({ anchors, onSave }) {
       </div>
     </section>
   );
+}
+
+/* ---------------------------------------------------------------------------
+ * App shell — sidebar navigation + top bar.
+ * ------------------------------------------------------------------------ */
+
+// Lucide icons used by the shell.
+const UsersIcon = ({ className }) => (
+  <svg {...svgProps} className={className}>
+    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+    <circle cx="9" cy="7" r="4" />
+    <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+  </svg>
+);
+const SearchIcon = ({ className }) => (
+  <svg {...svgProps} className={className}>
+    <circle cx="11" cy="11" r="8" />
+    <path d="m21 21-4.3-4.3" />
+  </svg>
+);
+const MenuIcon = ({ className }) => (
+  <svg {...svgProps} className={className}>
+    <line x1="4" x2="20" y1="12" y2="12" />
+    <line x1="4" x2="20" y1="6" y2="6" />
+    <line x1="4" x2="20" y1="18" y2="18" />
+  </svg>
+);
+const CloseIcon = ({ className }) => (
+  <svg {...svgProps} className={className}>
+    <path d="M18 6 6 18" />
+    <path d="m6 6 12 12" />
+  </svg>
+);
+const PlusIcon = ({ className }) => (
+  <svg {...svgProps} className={className}>
+    <path d="M5 12h14" />
+    <path d="M12 5v14" />
+  </svg>
+);
+
+// Lucide icons used by M12 (leaderboard, WIP, themes).
+const TrophyIcon = ({ className }) => (
+  <svg {...svgProps} className={className}>
+    <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+    <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+    <path d="M4 22h16" />
+    <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+    <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+    <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+  </svg>
+);
+const ZapIcon = ({ className }) => (
+  <svg {...svgProps} className={className}>
+    <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" />
+  </svg>
+);
+const TargetIcon = ({ className }) => (
+  <svg {...svgProps} className={className}>
+    <circle cx="12" cy="12" r="10" />
+    <circle cx="12" cy="12" r="6" />
+    <circle cx="12" cy="12" r="2" />
+  </svg>
+);
+const BookIcon = ({ className }) => (
+  <svg {...svgProps} className={className}>
+    <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+    <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+  </svg>
+);
+const MoonIcon = ({ className }) => (
+  <svg {...svgProps} className={className}>
+    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+  </svg>
+);
+const SunIcon = ({ className }) => (
+  <svg {...svgProps} className={className}>
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2v2" />
+    <path d="M12 20v2" />
+    <path d="m4.93 4.93 1.41 1.41" />
+    <path d="m17.66 17.66 1.41 1.41" />
+    <path d="M2 12h2" />
+    <path d="M20 12h2" />
+    <path d="m6.34 17.66-1.41 1.41" />
+    <path d="m19.07 4.93-1.41 1.41" />
+  </svg>
+);
+const LeafIcon = ({ className }) => (
+  <svg {...svgProps} className={className}>
+    <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
+    <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
+  </svg>
+);
+const AlertIcon = ({ className }) => (
+  <svg {...svgProps} className={className}>
+    <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
+    <path d="M12 9v4" />
+    <path d="M12 17h.01" />
+  </svg>
+);
+
+const BADGE_ICONS = {
+  'bug-slayer': BugIcon,
+  'speed-runner': ZapIcon,
+  'deadline-hunter': TargetIcon,
+  'context-keeper': BookIcon,
+  'night-owl': MoonIcon,
+};
+
+
+/** Section heading used by every block on the page. */
+function SectionHeader({ id, title, meta, children }) {
+  return (
+    <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <div className="flex items-baseline gap-3">
+        <h2 id={id} className="font-display text-base font-semibold tracking-tight text-ink-primary">
+          {title}
+        </h2>
+        {meta && <span className="text-xs text-ink-muted">{meta}</span>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** DESIGN.md §6 wordmark: "grabIT" in Geist semibold with a small brand-accent dot. */
+function Wordmark() {
+  return (
+    <span className="font-display text-lg font-semibold tracking-tight text-ink-primary">
+      grabIT
+      <span className="ml-0.5 inline-block h-1.5 w-1.5 rounded-full bg-brand-accent align-baseline" aria-hidden="true" />
+    </span>
+  );
+}
+
+const navItemClass = (active) =>
+  `flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 ${
+    active
+      ? 'bg-surface-card font-medium text-ink-primary shadow-sm ring-1 ring-zinc-200'
+      : 'text-ink-muted hover:bg-zinc-200/50 hover:text-ink-primary'
+  }`;
+
+/* ---------------------------------------------------------------------------
+ * M12 — live collaboration. Every window open on the tracker in this browser
+ * joins one BroadcastChannel: they see each other's cursors and clicks live,
+ * and task changes sync through the localStorage `storage` event.
+ * (No backend, per PRD §12. A hosted channel could replace this later.)
+ * ------------------------------------------------------------------------ */
+const LIVE_COLORS = ['#E5484D', '#0091FF', '#30A46C', '#F5A524', '#8E4EC6', '#12A594', '#D6409F'];
+const GUEST_NAMES = ['Otter', 'Falcon', 'Lynx', 'Panda', 'Koala', 'Heron', 'Fox', 'Orca'];
+
+/** Per-window state (sessionStorage), so two windows can be two different people. */
+function useSessionState(key, init) {
+  const [value, setValue] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem(key);
+      if (raw != null) return JSON.parse(raw);
+    } catch {
+      /* ignore */
+    }
+    return typeof init === 'function' ? init() : init;
+  });
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      /* ignore */
+    }
+  }, [key, value]);
+  return [value, setValue];
+}
+
+function usePresence(name) {
+  const [self] = useSessionState('grabit.live.self', () => ({
+    id: newId(),
+    color: LIVE_COLORS[Math.floor(Math.random() * LIVE_COLORS.length)],
+  }));
+  const [peers, setPeers] = useState({});
+  const [ripples, setRipples] = useState([]);
+  const channel = useRef(null);
+  const nameRef = useRef(name);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return undefined;
+    const ch = new BroadcastChannel('grabit-live');
+    channel.current = ch;
+    const post = (msg) => ch.postMessage({ id: self.id, color: self.color, name: nameRef.current, ...msg });
+
+    ch.onmessage = ({ data }) => {
+      if (!data || data.id === self.id) return;
+      if (data.type === 'leave') {
+        setPeers(({ [data.id]: _gone, ...rest }) => rest);
+        return;
+      }
+      setPeers((prev) => ({
+        ...prev,
+        [data.id]: {
+          ...prev[data.id],
+          id: data.id,
+          name: data.name,
+          color: data.color,
+          last: Date.now(),
+          ...(data.type === 'move' && { x: data.x, y: data.y }),
+        },
+      }));
+      if (data.type === 'hello') post({ type: 'here' }); // let the newcomer see us right away
+      if (data.type === 'click') {
+        const key = `${data.id}-${Date.now()}`;
+        setRipples((r) => [...r, { key, x: data.x, y: data.y, color: data.color, name: data.name }]);
+        setTimeout(() => setRipples((r) => r.filter((rp) => rp.key !== key)), 750);
+      }
+    };
+
+    post({ type: 'hello' });
+    const heartbeat = setInterval(() => post({ type: 'here' }), 2000);
+    const prune = setInterval(
+      () =>
+        setPeers((prev) =>
+          Object.fromEntries(Object.entries(prev).filter(([, p]) => Date.now() - p.last < 6000)),
+        ),
+      2000,
+    );
+
+    let frame = 0;
+    let pending = null;
+    const onMove = (e) => {
+      pending = { x: e.pageX, y: e.pageY };
+      if (!frame) {
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          post({ type: 'move', ...pending });
+        });
+      }
+    };
+    const onOut = (e) => {
+      if (!e.relatedTarget) post({ type: 'move', x: null, y: null });
+    };
+    const onDown = (e) => post({ type: 'click', x: e.pageX, y: e.pageY });
+    const onHide = () => post({ type: 'leave' });
+
+    window.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseout', onOut);
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      post({ type: 'leave' });
+      clearInterval(heartbeat);
+      clearInterval(prune);
+      cancelAnimationFrame(frame);
+      window.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseout', onOut);
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pagehide', onHide);
+      ch.close();
+      channel.current = null;
+    };
+  }, [self.id, self.color]);
+
+  // Tell everyone when this window's display name changes.
+  useEffect(() => {
+    nameRef.current = name;
+    channel.current?.postMessage({ id: self.id, color: self.color, name, type: 'here' });
+  }, [name, self.id, self.color]);
+
+  return { self, peers: Object.values(peers), ripples };
+}
+
+/** Other people's cursors and click ripples, drawn in page coordinates. */
+function LiveLayer({ peers, ripples }) {
+  return (
+    <div className="pointer-events-none absolute inset-0 z-[70] overflow-hidden" aria-hidden="true">
+      {peers
+        .filter((p) => p.x != null && p.y != null)
+        .map((p) => (
+          <div
+            key={p.id}
+            className="absolute left-0 top-0 transition-transform duration-75 ease-linear"
+            style={{ transform: `translate(${p.x}px, ${p.y}px)` }}
+          >
+            <svg width="18" height="18" viewBox="0 0 18 18" className="drop-shadow">
+              <path d="M2 2 L16 8 L9.5 9.5 L8 16 Z" fill={p.color} stroke="white" strokeWidth="1.5" strokeLinejoin="round" />
+            </svg>
+            <span
+              className="ml-3 -mt-1 inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium text-white shadow"
+              style={{ backgroundColor: p.color }}
+            >
+              {p.name}
+            </span>
+          </div>
+        ))}
+      {ripples.map((r) => (
+        <span
+          key={r.key}
+          className="click-ripple absolute h-10 w-10 rounded-full border-2"
+          style={{ left: r.x, top: r.y, borderColor: r.color, backgroundColor: `${r.color}22` }}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** Who else is here — avatars in the top bar. */
+function PresenceStack({ self, peers, viewer }) {
+  const everyone = [{ id: self.id, name: viewer, color: self.color, you: true }, ...peers];
+  const label = peers.length ? `${everyone.length} here` : 'Just you';
+  return (
+    <div className="hidden items-center gap-2 md:flex" title={everyone.map((p) => (p.you ? `${p.name} (you)` : p.name)).join(', ')}>
+      <span className="flex -space-x-1.5">
+        {everyone.slice(0, 5).map((p) => (
+          <span
+            key={p.id}
+            className="flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-semibold text-white ring-2 ring-surface-page"
+            style={{ backgroundColor: p.color }}
+          >
+            {initials(p.name)}
+          </span>
+        ))}
+      </span>
+      <span className="flex items-center gap-1.5 text-xs text-ink-muted">
+        <span className={`h-1.5 w-1.5 rounded-full ${peers.length ? 'bg-due-safe' : 'bg-zinc-400'}`} />
+        {label}
+      </span>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------------
+ * M12 — themes.
+ * ------------------------------------------------------------------------ */
+export const THEMES = [
+  { id: 'calm', label: 'Calm', Icon: LeafIcon, note: 'Calm mode. Just the next task.' },
+  { id: 'sunny', label: 'Sunny', Icon: SunIcon, note: 'Sunny mode. Ship something cheerful.' },
+  { id: 'night-owl', label: 'Night Owl', Icon: MoonIcon, note: 'Night owl mode. Late shift, steady hands.' },
+];
+
+/** The night owl, still at the laptop. */
+function OwlMascot() {
+  return (
+    <svg viewBox="0 0 64 64" className="h-12 w-12 shrink-0" aria-hidden="true">
+      <path d="M17 24 L18 10 L27 19 Z" fill="#3B4A6B" />
+      <path d="M47 24 L46 10 L37 19 Z" fill="#3B4A6B" />
+      <ellipse cx="32" cy="35" rx="18" ry="20" fill="#3B4A6B" />
+      <ellipse cx="32" cy="42" rx="11" ry="12" fill="#55688F" />
+      <circle cx="25" cy="29" r="7" fill="#F2E6C9" />
+      <circle cx="39" cy="29" r="7" fill="#F2E6C9" />
+      <circle cx="25" cy="30" r="3.4" fill="#F2B544" />
+      <circle cx="39" cy="30" r="3.4" fill="#F2B544" />
+      <circle cx="25" cy="30" r="1.6" fill="#0D1424" />
+      <circle cx="39" cy="30" r="1.6" fill="#0D1424" />
+      <path d="M30 35 L34 35 L32 39 Z" fill="#F2B544" />
+      <rect x="19" y="46" width="26" height="11" rx="1.5" fill="#8C84FF" />
+      <rect x="21" y="48" width="22" height="7" rx="1" fill="#C9C5FF" />
+      <rect x="15" y="57" width="34" height="2.5" rx="1.25" fill="#8C84FF" />
+    </svg>
+  );
+}
+
+/** The sunny mood: a cheerful sun. */
+function SunMascot() {
+  return (
+    <svg viewBox="0 0 64 64" className="h-12 w-12 shrink-0" aria-hidden="true">
+      {Array.from({ length: 10 }).map((_, i) => (
+        <rect
+          key={i}
+          x="30"
+          y="3"
+          width="4"
+          height="10"
+          rx="2"
+          fill="#FFB23F"
+          transform={`rotate(${i * 36} 32 32)`}
+        />
+      ))}
+      <circle cx="32" cy="32" r="15" fill="#FFC93C" />
+      <circle cx="26.5" cy="30" r="1.8" fill="#1B2559" />
+      <circle cx="37.5" cy="30" r="1.8" fill="#1B2559" />
+      <circle cx="23" cy="35" r="2.2" fill="#FF4F7B" opacity="0.5" />
+      <circle cx="41" cy="35" r="2.2" fill="#FF4F7B" opacity="0.5" />
+      <path d="M26.5 36 Q32 41 37.5 36" stroke="#1B2559" strokeWidth="2" fill="none" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function ThemeSwitcher({ theme, onTheme }) {
+  const current = THEMES.find((t) => t.id === theme) ?? THEMES[0];
+  return (
+    <div className="space-y-2">
+      <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-1 rounded-lg bg-zinc-200/60 p-1">
+        {THEMES.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={theme === id}
+            onClick={() => onTheme(id)}
+            title={label}
+            className={`flex flex-col items-center gap-0.5 whitespace-nowrap rounded-md px-0 py-1.5 text-[11px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 ${
+              theme === id ? 'bg-surface-card font-medium text-ink-primary shadow-sm' : 'text-ink-muted hover:text-ink-primary'
+            }`}
+          >
+            <Icon className="h-3.5 w-3.5" />
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="flex items-center gap-2">
+        {theme === 'night-owl' && <OwlMascot />}
+        {theme === 'sunny' && <SunMascot />}
+        <p className="text-xs leading-snug text-ink-muted">{current.note}</p>
+      </div>
+    </div>
+  );
+}
+
+function Sidebar({
+  open,
+  onClose,
+  active,
+  onNavigate,
+  tasks,
+  anchors,
+  assignee,
+  onFilter,
+  theme,
+  onTheme,
+}) {
+  const openTasks = tasks.filter((t) => t.status !== 'done');
+
+  return (
+    <>
+      {/* Backdrop for the slide-in sidebar on narrow screens. */}
+      <div
+        onClick={onClose}
+        className={`fixed inset-0 z-30 bg-black/50 transition-opacity lg:hidden ${
+          open ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+        aria-hidden="true"
+      />
+      <aside
+        aria-label="Sidebar"
+        className={`fixed inset-y-0 left-0 z-40 flex w-56 flex-col overflow-y-auto border-r border-zinc-200 bg-surface-sidebar transition-transform lg:translate-x-0 ${
+          open ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex h-14 items-center justify-between px-5">
+          {/* The wordmark doubles as "home": back to the board from anywhere. */}
+          <button
+            type="button"
+            onClick={() => onNavigate('board')}
+            aria-label="grabIT — go to the board"
+            className="rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40"
+          >
+            <Wordmark />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md p-1 text-ink-muted hover:bg-zinc-200/60 lg:hidden"
+            aria-label="Close sidebar"
+          >
+            <CloseIcon className="h-4 w-4" />
+          </button>
+        </div>
+
+
+        <div className="mt-2 px-3">
+          <p className="px-2.5 pb-1.5 text-xs font-medium text-ink-muted">Filter by teammate</p>
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => onFilter(null)}
+              aria-pressed={assignee === null}
+              className={navItemClass(assignee === null)}
+            >
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-200 text-ink-muted">
+                <UsersIcon className="h-3 w-3" />
+              </span>
+              <span className="flex-1">Everyone</span>
+              <span className="text-xs tabular-nums text-ink-muted">{openTasks.length}</span>
+            </button>
+            {TEAM.map((name) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => onFilter(assignee === name ? null : name)}
+                aria-pressed={assignee === name}
+                className={navItemClass(assignee === name)}
+              >
+                <Avatar name={name} size="xs" />
+                <span className="flex-1">{name}</span>
+                <span className="text-xs tabular-nums text-ink-muted">
+                  {openTasks.filter((t) => t.assignee === name).length}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-6 px-3">
+          <p className="px-2.5 pb-1.5 text-xs font-medium text-ink-muted">Deliverables</p>
+          <ul className="space-y-0.5">
+            {anchors.map((a) => (
+              <li key={a.id}>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('deliverables')}
+                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm text-ink-muted hover:bg-zinc-200/50 hover:text-ink-primary"
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full border-2 ${
+                      a.url ? 'border-brand-accent bg-brand-accent' : 'border-zinc-300'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="flex-1">{a.label}</span>
+                  <span className="sr-only">{a.url ? 'linked' : 'not linked yet'}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="mt-4 border-t border-zinc-200 px-3 pt-4">
+          <button
+            type="button"
+            onClick={() => onNavigate('leaderboard')}
+            aria-current={active === 'leaderboard' ? 'page' : undefined}
+            className={navItemClass(active === 'leaderboard')}
+          >
+            <TrophyIcon className="h-4 w-4 shrink-0" />
+            <span className="flex-1">Leaderboard</span>
+          </button>
+        </div>
+
+        <div className="mt-auto space-y-4 px-3 pb-4 pt-6">
+          <div className="px-2.5">
+            <ThemeSwitcher theme={theme} onTheme={onTheme} />
+          </div>
+          <p className="px-2.5 text-xs leading-relaxed text-ink-muted">Everything is saved in this browser.</p>
+        </div>
+      </aside>
+    </>
+  );
+}
+
+function TopBar({ title, onMenu, query, onQuery, searchRef, onNewTask, showSearch, presence }) {
+  return (
+    <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-zinc-200 bg-surface-page/90 px-4 backdrop-blur sm:px-6">
+      <button
+        type="button"
+        onClick={onMenu}
+        className="-ml-1 rounded-md p-1.5 text-ink-muted hover:bg-zinc-200/60 lg:hidden"
+        aria-label="Open sidebar"
+      >
+        <MenuIcon className="h-5 w-5" />
+      </button>
+      <h1 className="font-display text-[15px] font-semibold tracking-tight text-ink-primary">{title}</h1>
+
+      <div className="ml-auto flex items-center gap-3">
+        {presence}
+        <label className={`relative ${showSearch ? 'hidden sm:block' : 'hidden'}`}>
+          <span className="sr-only">Search tasks</span>
+          <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted" />
+          <input
+            ref={searchRef}
+            type="search"
+            value={query}
+            onChange={(e) => onQuery(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && onQuery('')}
+            placeholder="Search tasks"
+            className="w-56 rounded-md border border-zinc-200 bg-surface-card py-1.5 pl-8 pr-8 text-sm text-ink-primary placeholder:text-ink-muted focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/30"
+          />
+          {!query && (
+            <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-zinc-200 px-1 font-mono text-[10px] text-ink-muted">
+              /
+            </kbd>
+          )}
+        </label>
+        <button
+          type="button"
+          onClick={onNewTask}
+          className="inline-flex items-center gap-1.5 rounded-md bg-brand-primary px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 focus-visible:ring-offset-2"
+        >
+          <PlusIcon className="h-4 w-4" />
+          Task
+        </button>
+      </div>
+    </header>
+  );
+}
+
+/* ---------------------------------------------------------------------------
+ * M12 — Leaderboard view.
+ * ------------------------------------------------------------------------ */
+function BadgeChip({ id }) {
+  const badge = BADGES.find((b) => b.id === id);
+  const Icon = BADGE_ICONS[id];
+  return (
+    <span
+      title={badge.rule}
+      className="inline-flex items-center gap-1 rounded-full bg-brand-primary/10 px-2 py-0.5 text-[11px] font-medium text-brand-primary"
+    >
+      <Icon className="h-3 w-3" />
+      {badge.name}
+    </span>
+  );
+}
+
+function Leaderboard({ tasks, now, onOpen }) {
+  const { ranking, holders, wins } = computeLeaderboard(tasks);
+  const anyPoints = ranking.some((r) => r.points > 0);
+
+  return (
+    <div className="space-y-10">
+      <section aria-labelledby="ranking-title">
+        <SectionHeader id="ranking-title" title="Ranking" meta="Points from finished tasks and badges" />
+        {!anyPoints && (
+          <p className="mb-3 rounded-lg border border-dashed border-zinc-300 p-4 text-sm text-ink-muted">
+            No points yet. Drag a task into Done to put the first name on the board.
+          </p>
+        )}
+        <ol className="space-y-2">
+          {ranking.map((r, i) => {
+            const first = i === 0 && anyPoints;
+            return (
+              <li
+                key={r.name}
+                className={`flex flex-wrap items-center gap-4 rounded-lg border bg-surface-card px-4 ${
+                  first ? 'border-brand-primary/50 py-5 ring-1 ring-brand-primary/20' : 'border-zinc-200 py-3'
+                }`}
+              >
+                <span
+                  className={`w-6 text-center font-display font-semibold tabular-nums ${
+                    first ? 'text-2xl text-brand-primary' : 'text-base text-ink-muted'
+                  }`}
+                >
+                  {i + 1}
+                </span>
+                <Avatar name={r.name} size={first ? 'lg' : 'md'} />
+                <div className="min-w-[10rem] flex-1">
+                  <p className="flex items-center gap-2">
+                    <span className={`font-semibold text-ink-primary ${first ? 'text-base' : 'text-sm'}`}>{r.name}</span>
+                    {first && <TrophyIcon className="h-4 w-4 text-brand-accent" />}
+                  </p>
+                  <p className="text-xs text-ink-muted">
+                    Level {r.level} {r.title}, {r.toNext} pts to level {r.level + 1}
+                  </p>
+                  <div
+                    className="mt-1.5 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-zinc-200"
+                    role="progressbar"
+                    aria-label={`${r.name}'s progress to level ${r.level + 1}`}
+                    aria-valuemin={0}
+                    aria-valuemax={POINTS_PER_LEVEL}
+                    aria-valuenow={POINTS_PER_LEVEL - r.toNext}
+                  >
+                    <div className="h-full rounded-full bg-brand-primary" style={{ width: `${r.progress * 100}%` }} />
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {r.badges.map((id) => (
+                    <BadgeChip key={id} id={id} />
+                  ))}
+                </div>
+                <div className="ml-auto text-right">
+                  <p className={`font-display font-semibold tabular-nums text-ink-primary ${first ? 'text-3xl' : 'text-xl'}`}>
+                    {r.points}
+                    <span className="ml-1 text-xs font-normal text-ink-muted">pts</span>
+                  </p>
+                  <p className="text-xs text-ink-muted">
+                    {r.done} done, {r.bugs} bug{r.bugs === 1 ? '' : 's'}
+                  </p>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+
+      <section aria-labelledby="badges-title">
+        <SectionHeader id="badges-title" title="Badges" meta={`Each badge is worth ${POINTS.badge} points while you hold it`} />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          {BADGES.map((b) => {
+            const Icon = BADGE_ICONS[b.id];
+            const h = holders[b.id];
+            return (
+              <div key={b.id} className="rounded-lg border border-zinc-200 bg-surface-card p-4">
+                <span
+                  className={`mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg ${
+                    h.names.length ? 'bg-brand-primary text-white' : 'bg-zinc-100 text-ink-muted'
+                  }`}
+                >
+                  <Icon className="h-5 w-5" />
+                </span>
+                <p className="text-sm font-semibold text-ink-primary">{b.name}</p>
+                <p className="mb-3 text-xs text-ink-muted">{b.rule}</p>
+                {h.names.length ? (
+                  <div className="flex items-center gap-2">
+                    <span className="flex -space-x-1.5">
+                      {h.names.map((n) => (
+                        <span key={n} className="rounded-full ring-2 ring-surface-card">
+                          <Avatar name={n} size="sm" />
+                        </span>
+                      ))}
+                    </span>
+                    <span className="text-xs text-ink-primary">
+                      {h.names.join(' & ')}
+                      <span className="block text-ink-muted">{b.fmt(h.value)}</span>
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-xs text-ink-muted">Up for grabs</p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1fr_20rem]">
+        <section aria-labelledby="wins-title">
+          <SectionHeader id="wins-title" title="Recent wins" />
+          {wins.length === 0 ? (
+            <p className="text-sm text-ink-muted">Finished tasks show up here with the points they earned.</p>
+          ) : (
+            <ul className="divide-y divide-zinc-200 rounded-lg border border-zinc-200 bg-surface-card">
+              {wins.map((w) => {
+                const { Icon: TypeIcon, text } = typeStyle(w.task.type);
+                return (
+                  <li key={w.task.id}>
+                    <button
+                      type="button"
+                      onClick={() => onOpen(w.task)}
+                      className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-zinc-50"
+                    >
+                      <Avatar name={w.by} size="sm" />
+                      <span className="min-w-0 flex-1 truncate text-sm text-ink-primary">
+                        <span className="font-medium">{w.by}</span> finished {w.task.title}
+                      </span>
+                      <TypeIcon className={`h-3.5 w-3.5 shrink-0 ${text}`} />
+                      <span className="w-12 shrink-0 text-right text-sm font-semibold tabular-nums text-brand-primary">
+                        +{w.points}
+                      </span>
+                      <span className="w-20 shrink-0 text-right text-xs text-ink-muted">{timeAgo(w.at, now)}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        <section aria-labelledby="rules-title">
+          <SectionHeader id="rules-title" title="How points work" />
+          <dl className="divide-y divide-zinc-200 rounded-lg border border-zinc-200 bg-surface-card text-sm">
+            {[
+              ['Ship a feature', POINTS.feature],
+              ['Close a bug', POINTS.bug],
+              ['Finish by the due date', POINTS.onTime],
+              ['Leave a written briefing', POINTS.context],
+              ['Hold a badge', POINTS.badge],
+            ].map(([label, pts]) => (
+              <div key={label} className="flex items-center justify-between px-4 py-2">
+                <dt className="text-ink-muted">{label}</dt>
+                <dd className="font-semibold tabular-nums text-ink-primary">+{pts}</dd>
+              </div>
+            ))}
+            <p className="px-4 py-2.5 text-xs leading-relaxed text-ink-muted">
+              Every {POINTS_PER_LEVEL} points is a new level. Points go to whoever owned the task when it reached
+              Done, and come back off if it leaves Done.
+            </p>
+          </dl>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+/** One short confetti burst from the bottom of the screen (skipped with reduced motion). */
+function burstConfetti() {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const styles = getComputedStyle(document.documentElement);
+  const colors = [
+    `rgb(${styles.getPropertyValue('--brand-primary')})`,
+    `rgb(${styles.getPropertyValue('--brand-accent')})`,
+    '#0091FF',
+    '#F5A524',
+    '#30A46C',
+  ];
+  for (let i = 0; i < 36; i++) {
+    const el = document.createElement('span');
+    el.className = 'confetti-piece';
+    el.style.left = `${window.innerWidth / 2 + (Math.random() - 0.5) * 120}px`;
+    el.style.top = `${window.innerHeight - 90}px`;
+    el.style.background = colors[i % colors.length];
+    el.style.setProperty('--dx', `${(Math.random() - 0.5) * 520}px`);
+    el.style.setProperty('--dy', `${-180 - Math.random() * 320}px`);
+    el.style.setProperty('--rot', `${(Math.random() - 0.5) * 720}deg`);
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 1200);
+  }
 }
 
 /** Bottom toast with a 200 ms fade (DESIGN.md §7). */
@@ -1092,8 +2068,10 @@ function Toast({ toast }) {
   );
 }
 
-function Column({ stage, tasks, today, onOpen, onDropTask, onHandOff, onCopy, highlightedId }) {
+function Column({ stage, tasks, wipCount, today, onOpen, onDropTask, onHandOff, highlightedId }) {
   const [isOver, setIsOver] = useState(false);
+  const limit = WIP_LIMITS[stage.id];
+  const wip = !limit ? null : wipCount > limit ? 'over' : wipCount === limit ? 'at' : 'ok';
 
   return (
     <section
@@ -1112,16 +2090,44 @@ function Column({ stage, tasks, today, onOpen, onDropTask, onHandOff, onCopy, hi
         const id = e.dataTransfer.getData('text/plain');
         if (id) onDropTask(id, stage.id);
       }}
-      className={`flex min-h-[16rem] flex-col rounded-lg bg-zinc-100/70 p-3 outline-offset-2 ${
+      className={`flex min-h-[16rem] flex-col rounded-lg bg-zinc-100/70 p-2.5 outline-offset-2 ${
         isOver ? 'outline-dashed outline-2 outline-brand-primary' : ''
-      }`}
+      } ${wip === 'over' ? 'ring-1 ring-due-overdue/50' : ''}`}
     >
       <header className="mb-3 flex items-center justify-between">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-primary">
           {stage.label}
         </h2>
-        <span className="text-xs text-ink-muted">{tasks.length}</span>
+        {limit ? (
+          <span
+            title={`WIP limit: ${limit} tasks for the whole team`}
+            className={`inline-flex items-center gap-1 text-xs tabular-nums ${
+              wip === 'over'
+                ? 'font-semibold text-chip-overdue'
+                : wip === 'at'
+                  ? 'font-medium text-chip-warning'
+                  : 'text-ink-muted'
+            }`}
+          >
+            {wip !== 'ok' && <AlertIcon className="h-3.5 w-3.5" />}
+            {wipCount}/{limit}
+          </span>
+        ) : (
+          <span className="text-xs text-ink-muted">{tasks.length}</span>
+        )}
       </header>
+      {wip === 'over' && (
+        <p
+          role="status"
+          className="mb-2 flex items-start gap-1.5 rounded-md bg-tint-overdue px-2 py-1.5 text-[11px] leading-snug text-chip-overdue ring-1 ring-due-overdue/30"
+        >
+          <AlertIcon className="mt-px h-3.5 w-3.5 shrink-0" />
+          Over the WIP limit ({wipCount}/{limit}). Finish or hand off a task before starting another.
+        </p>
+      )}
+      {wip === 'at' && (
+        <p className="mb-2 text-[11px] text-chip-warning">At the WIP limit — finish one before pulling more.</p>
+      )}
       <div className="flex flex-1 flex-col gap-2">
         {tasks.length === 0 ? (
           <p className="rounded-lg border border-dashed border-zinc-300 p-4 text-center text-xs text-ink-muted">
@@ -1135,7 +2141,6 @@ function Column({ stage, tasks, today, onOpen, onDropTask, onHandOff, onCopy, hi
               today={today}
               onOpen={onOpen}
               onHandOff={onHandOff}
-              onCopy={onCopy}
               highlighted={task.id === highlightedId}
             />
           ))
@@ -1152,18 +2157,6 @@ export default function App() {
   // null = modal closed; {} = creating; a Task = editing that task.
   const [editing, setEditing] = useState(null);
   const closeModal = useCallback(() => setEditing(null), []);
-
-  // Moving a task to a different stage (drag-and-drop or the modal's status
-  // dropdown) stamps `updatedAt` with the current time.
-  const moveTask = (id, status) => {
-    setTasks((prev) =>
-      prev.map((t) =>
-        t.id === id && t.status !== status
-          ? { ...t, status, updatedAt: new Date().toISOString() }
-          : t,
-      ),
-    );
-  };
 
   // M7 — reassignment is acknowledged with a toast + a brief ring on the card.
   const [toast, setToast] = useState({ text: '', visible: false });
@@ -1183,6 +2176,41 @@ export default function App() {
     timers.current.highlight = setTimeout(() => setHighlightedId(null), 1500);
   };
 
+  // Moving a task to another stage (drag-and-drop or the modal's status dropdown)
+  // stamps `updatedAt`; reaching Done also stamps `completedAt` / `completedBy`
+  // for the leaderboard, and leaving Done clears them.
+  const withStatus = (t, status) => {
+    if (t.status === status) return t;
+    const now = new Date().toISOString();
+    const done = status === 'done';
+    return { ...t, status, updatedAt: now, completedAt: done ? now : null, completedBy: done ? t.assignee : null };
+  };
+
+  // Feedback after a stage change: celebrate Done, warn about WIP limits.
+  const afterMove = (after) => {
+    if (after.status === 'done') {
+      const { total } = taskPoints(after);
+      showToast(`+${total} pts for ${after.completedBy}. ${after.type === 'bug' ? 'Bug squashed!' : 'Shipped!'}`);
+      burstConfetti();
+      return;
+    }
+    const limit = WIP_LIMITS[after.status];
+    if (!limit) return;
+    const count = tasks.filter((t) => t.status === after.status && t.id !== after.id).length + 1;
+    if (count > limit) {
+      const label = STAGES.find((st) => st.id === after.status)?.label;
+      showToast(`${label} is over its WIP limit (${count}/${limit}). Finish something before starting more.`);
+    }
+  };
+
+  const moveTask = (id, status) => {
+    const before = tasks.find((t) => t.id === id);
+    if (!before || before.status === status) return;
+    const after = withStatus(before, status);
+    setTasks((prev) => prev.map((t) => (t.id === id ? after : t)));
+    afterMove(after);
+  };
+
   // M10 — copy a task (or the modal's unsaved form) as a Markdown briefing.
   const copyContext = async (task) => {
     const ok = await copyText(taskToMarkdown(task, today));
@@ -1200,16 +2228,18 @@ export default function App() {
   const saveTask = (task) => {
     if (task.id) {
       const before = tasks.find((t) => t.id === task.id);
-      setTasks((prev) =>
-        prev.map((t) => {
-          if (t.id !== task.id) return t;
-          const moved = t.status !== task.status;
-          return { ...t, ...task, ...(moved && { updatedAt: new Date().toISOString() }) };
-        }),
-      );
-      if (before && before.assignee !== task.assignee) acknowledgeHandOff(task.id, task.assignee);
+      if (!before) return;
+      const moved = before.status !== task.status;
+      const merged = { ...before, ...task, status: before.status };
+      const after = moved ? withStatus(merged, task.status) : merged;
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? after : t)));
+      if (before.assignee !== task.assignee) acknowledgeHandOff(task.id, task.assignee);
+      else if (moved) afterMove(after);
     } else {
-      setTasks((prev) => [...prev, { ...task, id: newId(), createdDate: todayISO() }]);
+      const created = { ...task, id: newId(), createdDate: todayISO() };
+      const finished = task.status === 'done' ? withStatus({ ...created, status: 'todo' }, 'done') : created;
+      setTasks((prev) => [...prev, finished]);
+      if (finished.status !== 'todo') afterMove(finished);
     }
     setEditing(null);
   };
@@ -1230,46 +2260,162 @@ export default function App() {
     showToast(url ? 'Link saved.' : 'Link removed.');
   };
 
+  // --- Shell: sidebar navigation, teammate filter, search -------------------
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [assignee, setAssignee] = useState(null);
+  const [query, setQuery] = useState('');
+  const [view, setView] = useState('tracker'); // 'tracker' | 'leaderboard'
+  const searchRef = useRef(null);
+  const now = useNow();
+
+  // M12 — themes (saved), viewer identity (per window) and live presence.
+  const [theme, setTheme] = useLocalStorage('vibetracker.theme', 'calm');
+  useEffect(() => {
+    document.documentElement.dataset.theme = THEMES.some((t) => t.id === theme) ? theme : 'calm';
+  }, [theme]);
+  const [viewer] = useSessionState(
+    'grabit.live.viewer',
+    () => `Guest ${GUEST_NAMES[Math.floor(Math.random() * GUEST_NAMES.length)]}`,
+  );
+  const presence = usePresence(viewer);
+
+  // "/" jumps to search (unless you're already typing somewhere).
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const navigate = (id) => {
+    setSidebarOpen(false);
+    if (id === 'leaderboard') {
+      setView('leaderboard');
+      window.scrollTo({ top: 0 });
+      return;
+    }
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const scroll = () =>
+      document.getElementById(id)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    if (view !== 'tracker') {
+      setView('tracker');
+      setTimeout(scroll, 0); // wait for the tracker sections to render
+    } else {
+      scroll();
+    }
+  };
+
+  const q = query.trim().toLowerCase();
+  const visibleTasks = tasks.filter(
+    (t) =>
+      (!assignee || t.assignee === assignee) &&
+      (!q || [t.title, t.description, t.context].some((v) => v?.toLowerCase().includes(q))),
+  );
+  const filtering = Boolean(assignee || q);
+  const sectionLabel = view === 'leaderboard' ? 'Leaderboard' : 'Board';
+
   return (
-    <div className="min-h-screen p-6">
-      <header className="mb-6 flex items-end justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">
-            Vibecoding Project Tracker
-          </h1>
-          <p className="text-sm text-slate-500">
-            {/* Replace this line with your tracker name from PRD §11. */}
-            Starter
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setEditing({})}
-          className="rounded-md bg-brand-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-brand-primary/40 focus:ring-offset-2"
-        >
-          + Task
-        </button>
-      </header>
+    <div className="relative min-h-screen overflow-x-clip">
+      <Sidebar
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        active={view === 'leaderboard' ? 'leaderboard' : 'board'}
+        onNavigate={navigate}
+        tasks={tasks}
+        anchors={anchors}
+        assignee={assignee}
+        onFilter={(name) => {
+          setAssignee(name);
+          setSidebarOpen(false);
+          if (view !== 'tracker') navigate('board');
+        }}
+        theme={theme}
+        onTheme={setTheme}
+      />
 
-      <AnchorBoard anchors={anchors} onSave={saveAnchor} />
+      <div className="lg:pl-56">
+        <TopBar
+          title={sectionLabel}
+          onMenu={() => setSidebarOpen(true)}
+          query={query}
+          onQuery={setQuery}
+          searchRef={searchRef}
+          onNewTask={() => setEditing({})}
+          showSearch={view === 'tracker'}
+          presence={<PresenceStack self={presence.self} peers={presence.peers} viewer={viewer} />}
+        />
 
-      <DrivingStrip tasks={tasks} onOpen={setEditing} />
+        <main className="mx-auto max-w-[1400px] space-y-10 px-4 pb-16 pt-6 sm:px-6">
+          {view === 'leaderboard' ? (
+            <Leaderboard tasks={tasks} now={now} onOpen={setEditing} />
+          ) : (
+          <>
+          <DrivingStrip tasks={tasks} onOpen={setEditing} />
 
-      <main className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {STAGES.map((stage) => (
-          <Column
-            key={stage.id}
-            stage={stage}
-            tasks={tasks.filter((t) => t.status === stage.id)}
-            onOpen={setEditing}
-            today={today}
-            onDropTask={moveTask}
-            onHandOff={handOff}
-            onCopy={copyContext}
-            highlightedId={highlightedId}
-          />
-        ))}
-      </main>
+          <AnchorBoard anchors={anchors} onSave={saveAnchor} />
+
+          <section id="board" aria-labelledby="board-title" className="scroll-mt-20">
+            <SectionHeader
+              id="board-title"
+              title="Board"
+              meta={
+                filtering
+                  ? `${visibleTasks.length} of ${tasks.length} tasks`
+                  : `${tasks.length} tasks`
+              }
+            >
+              {filtering && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {assignee && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-card py-0.5 pl-0.5 pr-2 ring-1 ring-zinc-200">
+                      <Avatar name={assignee} size="xs" />
+                      {assignee}'s tasks
+                    </span>
+                  )}
+                  {q && (
+                    <span className="rounded-full bg-surface-card px-2 py-0.5 ring-1 ring-zinc-200">
+                      Matching “{query.trim()}”
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssignee(null);
+                      setQuery('');
+                    }}
+                    className="rounded-md px-1.5 py-0.5 text-brand-accent hover:bg-zinc-200/60"
+                  >
+                    Clear filters
+                  </button>
+                </div>
+              )}
+            </SectionHeader>
+            <div className="-mx-1 grid auto-cols-[minmax(220px,1fr)] grid-flow-col gap-4 overflow-x-auto px-1 pb-2">
+              {STAGES.map((stage) => (
+                <Column
+                  key={stage.id}
+                  stage={stage}
+                  tasks={visibleTasks.filter((t) => t.status === stage.id)}
+                  wipCount={tasks.filter((t) => t.status === stage.id).length}
+                  onOpen={setEditing}
+                  today={today}
+                  onDropTask={moveTask}
+                  onHandOff={handOff}
+                  highlightedId={highlightedId}
+                />
+              ))}
+            </div>
+          </section>
+
+          </>
+          )}
+        </main>
+      </div>
 
       {editing && (
         <TaskModal
@@ -1284,6 +2430,7 @@ export default function App() {
       )}
 
       <Toast toast={toast} />
+      <LiveLayer peers={presence.peers} ripples={presence.ripples} />
     </div>
   );
 }

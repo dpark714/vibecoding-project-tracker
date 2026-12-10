@@ -2,13 +2,136 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Themes (M12 secret-sauce). Every themed color is an RGB triplet so Tailwind
+ * opacity modifiers keep working (bg-surface-page/90, bg-zinc-100/70, ...).
+ * The zinc scale is themed too, so borders and hovers follow the theme.
+ */
+:root,
+[data-theme='calm'] {
+  --brand-primary: 74 66 219;
+  --brand-accent: 15 118 110;
+  --surface-page: 247 247 248;
+  --surface-card: 255 255 255;
+  --surface-sidebar: 241 241 243;
+  --ink-primary: 24 24 27;
+  --ink-muted: 107 107 118;
+  --tint-warning: 255 251 235;
+  --tint-overdue: 254 242 242;
+  --chip-safe: 22 101 52;
+  --chip-warning: 146 64 14;
+  --chip-overdue: 185 28 28;
+  --zinc-50: 250 250 250;
+  --zinc-100: 244 244 245;
+  --zinc-200: 228 228 231;
+  --zinc-300: 212 212 216;
+  --zinc-400: 161 161 170;
+  --zinc-500: 113 113 122;
+  --zinc-600: 82 82 91;
+  --zinc-700: 63 63 70;
+  --zinc-800: 39 39 42;
+  --zinc-900: 24 24 27;
+  color-scheme: light;
+}
+
+[data-theme='sunny'] {
+  --brand-primary: 255 79 123;
+  --brand-accent: 0 163 155;
+  --surface-page: 244 248 255;
+  --surface-card: 255 255 255;
+  --surface-sidebar: 232 240 255;
+  --ink-primary: 27 37 89;
+  --ink-muted: 91 102 144;
+  --tint-warning: 255 246 219;
+  --tint-overdue: 255 237 240;
+  --chip-safe: 22 101 52;
+  --chip-warning: 146 64 14;
+  --chip-overdue: 185 28 28;
+  --zinc-50: 247 250 255;
+  --zinc-100: 234 241 252;
+  --zinc-200: 217 228 245;
+  --zinc-300: 195 210 234;
+  --zinc-400: 148 166 196;
+  --zinc-500: 100 119 154;
+  --zinc-600: 71 87 117;
+  --zinc-700: 51 65 92;
+  --zinc-800: 31 42 64;
+  --zinc-900: 17 24 39;
+  color-scheme: light;
+}
+
+[data-theme='night-owl'] {
+  --brand-primary: 140 132 255;
+  --brand-accent: 242 181 68;
+  --surface-page: 13 20 36;
+  --surface-card: 21 32 54;
+  --surface-sidebar: 10 16 32;
+  --ink-primary: 232 236 245;
+  --ink-muted: 140 152 179;
+  --tint-warning: 51 41 15;
+  --tint-overdue: 58 22 32;
+  --chip-safe: 126 226 168;
+  --chip-warning: 247 199 106;
+  --chip-overdue: 255 154 162;
+  --zinc-50: 19 29 46;
+  --zinc-100: 24 36 58;
+  --zinc-200: 36 50 75;
+  --zinc-300: 51 67 95;
+  --zinc-400: 80 96 125;
+  --zinc-500: 124 137 163;
+  --zinc-600: 163 174 196;
+  --zinc-700: 197 205 220;
+  --zinc-800: 221 227 238;
+  --zinc-900: 238 241 247;
+  color-scheme: dark;
+}
+
+/* Focus-ring gaps match the card color instead of always being white. */
+[data-theme] * {
+  --tw-ring-offset-color: rgb(var(--surface-card));
+}
+
 html, body, #root {
   height: 100%;
 }
 
 body {
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
-    'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  background-color: #F7F7F8; /* DESIGN.md surface-page */
-  color: #18181B;            /* DESIGN.md text-primary */
+  font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  background-color: rgb(var(--surface-page));
+  color: rgb(var(--ink-primary));
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
+/* Completion confetti (M12) — one short burst when a task reaches Done. */
+@keyframes confetti-fall {
+  0%   { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+  100% { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)); opacity: 0; }
+}
+.confetti-piece {
+  position: fixed;
+  width: 8px;
+  height: 12px;
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 60;
+  animation: confetti-fall 1100ms cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+
+/* Live collaboration (M12) — a click ripple at a teammate's click. */
+@keyframes click-ripple {
+  0%   { transform: translate(-50%, -50%) scale(0.3); opacity: 0.9; }
+  100% { transform: translate(-50%, -50%) scale(1.6); opacity: 0; }
+}
+.click-ripple {
+  animation: click-ripple 700ms ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .confetti-piece { display: none; }
 }

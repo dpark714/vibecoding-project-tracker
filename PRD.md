@@ -54,6 +54,8 @@ Task = {
   dueDate: string | null,        // ISO date 'YYYY-MM-DD'
   createdDate: string,           // ISO date 'YYYY-MM-DD'
   updatedAt?: string,            // drag-and-drop — ISO timestamp set when the task moves to another stage
+  completedAt?: string | null,   // M12 secret-sauce — ISO timestamp set when the task reaches Done (cleared if it leaves)
+  completedBy?: string | null,   // M12 secret-sauce — assignee at the moment it reached Done; the leaderboard credits them
 
   // Added in later milestones:
   context: string,               // M9 context — curated briefing for the next AI teammate (or future you)
