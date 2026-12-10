@@ -4,7 +4,7 @@
 
 ---
 
-## 1. Problems
+## 1. Problem
 
 Vibecoders have two recurring pains with large projects, even when they work alone:
 
