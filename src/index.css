@@ -127,6 +127,17 @@ body {
   animation: click-ripple 700ms ease-out forwards;
 }
 
+/* Rubber duck — a short waddle when it quacks. */
+@keyframes duck-quack {
+  0%, 100% { transform: rotate(0deg) scale(1); }
+  20%      { transform: rotate(-12deg) scale(1.08); }
+  45%      { transform: rotate(10deg) scale(1.04); }
+  70%      { transform: rotate(-6deg) scale(1.02); }
+}
+.duck-quack {
+  animation: duck-quack 450ms ease-in-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 0.01ms !important;

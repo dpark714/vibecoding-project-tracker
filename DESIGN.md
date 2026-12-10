@@ -112,7 +112,7 @@ To keep design tight, the following are explicitly not part of `design-done`:
 
 Three themes, switched from the sidebar and saved in the browser. The §2 palette above is **Calm**, the default. Task-type and due-state colors stay the same in every theme; only surfaces, text, borders and the brand pair change.
 
-| Token | Calm | Sunny (lively light) | Night Owl (dark) |
+| Token | Calm | Light | Dark |
 |---|---|---|---|
 | `brand-primary` | #4A42DB | #FF4F7B | #8C84FF |
 | `brand-accent` | #0F766E | #00A39B | #F2B544 |
@@ -121,8 +121,8 @@ Three themes, switched from the sidebar and saved in the browser. The §2 palett
 | `text-primary` | #18181B | #1B2559 | #E8ECF5 |
 | `text-muted` | #6B6B76 | #5B6690 | #8C98B3 |
 
-- **Sunny:** an airy blue page with a bubblegum-pink primary.
-- **Night Owl:** deep navy with a lamp-amber accent.
+- **Light:** an airy blue page with a bubblegum-pink primary.
+- **Dark:** deep navy with a lamp-amber accent.
 - The values live as CSS variables in `src/index.css`; `tailwind.config.js` maps the tokens to them.
 
 ---

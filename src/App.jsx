@@ -1583,8 +1583,8 @@ function PresenceStack({ self, peers, viewer }) {
  * ------------------------------------------------------------------------ */
 export const THEMES = [
   { id: 'calm', label: 'Calm' },
-  { id: 'sunny', label: 'Sunny' },
-  { id: 'night-owl', label: 'Night Owl' },
+  { id: 'sunny', label: 'Light' },
+  { id: 'night-owl', label: 'Dark' },
 ];
 
 function ThemeSwitcher({ theme, onTheme }) {
@@ -2298,6 +2298,465 @@ function CalendarView({ mode, tasks, today, onOpen, onReschedule, onShowWeek }) 
   );
 }
 
+/* ---------------------------------------------------------------------------
+ * Secret sauce — the rubber duck debugger. Click it, it quacks, and it asks you
+ * to explain the bug one question at a time. Explaining is usually where the
+ * answer turns up; the notes can be saved into a task's context.
+ * ------------------------------------------------------------------------ */
+const DUCK_QUESTIONS = [
+  { id: 'tried', ask: "Quack! Explain to me what you've tried to debug.", label: 'Tried' },
+  { id: 'expected', ask: 'What did you expect to happen?', label: 'Expected' },
+  { id: 'actual', ask: 'And what actually happened instead?', label: 'Actually' },
+  { id: 'next', ask: "What's one small thing you could check next?", label: 'Next check' },
+];
+
+let duckAudio = null;
+/** A two-note quack, synthesized so the app ships no sound files. */
+function playQuack() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    duckAudio ??= new Ctx();
+    const ctx = duckAudio;
+    if (ctx.state === 'suspended') ctx.resume();
+    [0, 0.17].forEach((offset, i) => {
+      const t = ctx.currentTime + offset;
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(i ? 520 : 640, t);
+      osc.frequency.exponentialRampToValueAtTime(i ? 300 : 360, t + 0.14);
+      filter.type = 'bandpass';
+      filter.frequency.value = 1100;
+      filter.Q.value = 3;
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+      osc.connect(filter).connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.16);
+    });
+  } catch {
+    // No sound is fine; the duck still waddles.
+  }
+}
+
+function DuckIcon({ className }) {
+  return (
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <ellipse cx="30" cy="44" rx="22" ry="13" fill="#FFCC33" />
+      <path d="M44 38 Q58 30 54 44 Q50 50 42 48 Z" fill="#FFCC33" />
+      <circle cx="24" cy="24" r="13" fill="#FFCC33" />
+      <path d="M8 25 Q2 27 6 30 Q11 31 14 28 Z" fill="#F28C28" />
+      <circle cx="20" cy="21" r="2.4" fill="#1F2430" />
+      <circle cx="19.2" cy="20.2" r="0.8" fill="#fff" />
+      <path d="M26 42 Q34 50 44 42" stroke="#E6A800" strokeWidth="2.5" fill="none" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function RubberDuck({ tasks, onSaveNotes, onCopy }) {
+  const [open, setOpen] = useState(false);
+  const [cardId, setCardId] = useState(null); // null = not picked yet; 'none' = not on the board
+  const [step, setStep] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [quacking, setQuacking] = useState(false);
+  const inputRef = useRef(null);
+
+  // Local AI duck (Ollama behind the dev server). 'missing' = no endpoint, e.g. a static deploy.
+  const [ai, setAi] = useState({ state: 'unknown' });
+  const [chat, setChat] = useState([]); // [{ role: 'user' | 'assistant', content }]
+  const [followUp, setFollowUp] = useState('');
+  const [thinking, setThinking] = useState(false);
+  const chatEndRef = useRef(null);
+  const aiAbort = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    fetch('/api/duck/status')
+      .then((r) => (r.ok && r.headers.get('content-type')?.includes('json') ? r.json() : null))
+      .then((d) => {
+        if (cancelled) return;
+        if (!d) setAi({ state: 'missing' });
+        else setAi(d.ok ? { state: 'ready', model: d.model } : { state: 'offline', reason: d.reason });
+      })
+      .catch(() => !cancelled && setAi({ state: 'missing' }));
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ block: 'end' });
+  }, [chat]);
+
+  useEffect(() => () => aiAbort.current?.abort(), []);
+
+  const askAI = async (history) => {
+    aiAbort.current?.abort();
+    const controller = new AbortController();
+    aiAbort.current = controller;
+    setChat([...history, { role: 'assistant', content: '' }]);
+    setThinking(true);
+    try {
+      const res = await fetch('/api/duck', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          card: card && {
+            title: card.title,
+            type: card.type,
+            status: card.status,
+            description: card.description,
+            context: card.context,
+          },
+          answers,
+          messages: history,
+        }),
+      });
+      if (!res.ok || !res.body) throw new Error(await res.text());
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let text = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+        setChat([...history, { role: 'assistant', content: text }]);
+      }
+      if (!text.trim()) throw new Error('The AI duck had nothing to say. Try again.');
+    } catch (e) {
+      if (controller.signal.aborted) return;
+      setChat([...history, { role: 'assistant', content: '', error: e.message || 'The AI duck is offline.' }]);
+    } finally {
+      if (aiAbort.current === controller) setThinking(false);
+    }
+  };
+
+  const sendFollowUp = () => {
+    const text = followUp.trim();
+    if (!text || thinking) return;
+    setFollowUp('');
+    askAI([...chat.filter((m) => !m.error), { role: 'user', content: text }]);
+  };
+
+  const quack = () => {
+    playQuack();
+    setQuacking(false);
+    requestAnimationFrame(() => setQuacking(true));
+  };
+
+  // Which card? Open bug cards first; if there are none, any open task.
+  const openBugs = tasks.filter((t) => t.status !== 'done' && t.type === 'bug');
+  const choices = openBugs.length ? openBugs : tasks.filter((t) => t.status !== 'done');
+  const card = cardId && cardId !== 'none' ? tasks.find((t) => t.id === cardId) ?? null : null;
+  const picking = cardId === null || (cardId !== 'none' && !card);
+
+  const finished = !picking && step >= DUCK_QUESTIONS.length;
+  const current = DUCK_QUESTIONS[step];
+  const draft = current ? answers[current.id] ?? '' : '';
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  useEffect(() => {
+    if (open && !picking && !finished) inputRef.current?.focus();
+  }, [open, picking, step, finished]);
+
+  const pick = (id) => {
+    setCardId(id);
+    setStep(0);
+    quack();
+  };
+
+  const next = () => {
+    if (!draft.trim()) return;
+    setStep((s) => s + 1);
+    quack();
+  };
+
+  const reset = () => {
+    aiAbort.current?.abort();
+    setAnswers({});
+    setStep(0);
+    setCardId(null);
+    setChat([]);
+    setFollowUp('');
+    setThinking(false);
+  };
+
+  const flat = (text) => text.trim().replace(/\s*\n\s*/g, ' ');
+  const lastReply = [...chat].reverse().find((m) => m.role === 'assistant' && m.content.trim() && !m.error);
+  const notes = [
+    ...DUCK_QUESTIONS.filter((q) => answers[q.id]?.trim()).map((q) => `- ${q.label}: ${flat(answers[q.id])}`),
+    ...(lastReply && !thinking ? [`- AI duck (${ai.model ?? 'local model'}): ${flat(lastReply.content)}`] : []),
+  ];
+
+  const bubble = 'rounded-lg rounded-bl-none bg-[#FFF4CC] px-3 py-2 text-sm text-[#5C4400]';
+  const subtitle = picking
+    ? 'Pick a card first'
+    : finished
+      ? 'All four answered'
+      : `Question ${step + 1} of ${DUCK_QUESTIONS.length}`;
+
+  return (
+    <div className="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-3">
+      {open && (
+        <section
+          role="dialog"
+          aria-label="Rubber duck debugger"
+          className="w-[min(24rem,calc(100vw-2.5rem))] rounded-xl border border-zinc-200 bg-surface-card p-4 shadow-lg"
+        >
+          <header className="mb-3 flex items-start justify-between gap-3">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-ink-primary">Rubber duck</h2>
+              <p className="text-[11px] text-ink-muted">{subtitle}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Close the rubber duck"
+              className="rounded-md p-1 text-ink-muted hover:bg-zinc-100 hover:text-ink-primary"
+            >
+              <CloseIcon className="h-4 w-4" />
+            </button>
+          </header>
+
+          {!picking && (
+            <div className="mb-3 flex items-center gap-2 rounded-md bg-zinc-50 px-2 py-1.5 ring-1 ring-zinc-200">
+              {card ? (
+                <>
+                  <span className={`h-4 w-1 shrink-0 rounded-full ${card.type === 'bug' ? 'bg-bug' : 'bg-feature'}`} aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink-primary">{card.title}</span>
+                </>
+              ) : (
+                <span className="flex-1 text-xs text-ink-muted">Not on the board yet</span>
+              )}
+              <button
+                type="button"
+                onClick={() => setCardId(null)}
+                className="shrink-0 rounded px-1 text-[11px] font-medium text-brand-accent hover:bg-zinc-100"
+              >
+                Change
+              </button>
+            </div>
+          )}
+
+          {picking ? (
+            <div>
+              <p className={`mb-3 ${bubble}`}>
+                {openBugs.length
+                  ? 'Quack! Which bug card are we talking about?'
+                  : 'Quack! No open bug cards. Which card are we talking about?'}
+              </p>
+              <ul className="max-h-56 space-y-1.5 overflow-y-auto">
+                {choices.map((t) => (
+                  <li key={t.id}>
+                    <button
+                      type="button"
+                      onClick={() => pick(t.id)}
+                      className={`flex w-full items-center gap-2 rounded-md border border-l-4 border-zinc-200 ${typeStyle(t.type).stripe} bg-surface-card px-2 py-1.5 text-left hover:bg-zinc-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40`}
+                    >
+                      <Avatar name={t.assignee} size="xs" />
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink-primary">{t.title}</span>
+                      <span className="shrink-0 text-[11px] text-ink-muted">
+                        {STAGES.find((s) => s.id === t.status)?.label}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                onClick={() => pick('none')}
+                className="mt-2 rounded px-1 py-1 text-xs text-ink-muted hover:bg-zinc-100 hover:text-ink-primary"
+              >
+                It's not on the board yet
+              </button>
+            </div>
+          ) : !finished ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                next();
+              }}
+            >
+              <p className={`mb-2 ${bubble}`}>{current.ask}</p>
+              <textarea
+                ref={inputRef}
+                rows={4}
+                value={draft}
+                onChange={(e) => setAnswers((a) => ({ ...a, [current.id]: e.target.value }))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    next();
+                  }
+                }}
+                placeholder="Talk it through, like the duck has never seen your code."
+                className={inputClass}
+              />
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => (step === 0 ? setCardId(null) : setStep((s) => s - 1))}
+                  className="rounded-md px-2 py-1.5 text-xs text-ink-muted hover:bg-zinc-100"
+                >
+                  Back
+                </button>
+                <button
+                  type="submit"
+                  disabled={!draft.trim()}
+                  className="rounded-md bg-brand-primary px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {step === DUCK_QUESTIONS.length - 1 ? 'Finish' : 'Next'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div>
+              <p className={`mb-3 ${bubble}`}>
+                Quack. Did the bug show itself while you explained it? Either way, here are your notes.
+              </p>
+              {chat.length === 0 ? (
+                <>
+                  <pre className="mb-3 max-h-40 overflow-y-auto whitespace-pre-wrap rounded-md bg-zinc-50 p-2 font-mono text-[11px] leading-relaxed text-ink-primary ring-1 ring-zinc-200">
+                {notes.join('\n')}
+              </pre>
+                  {ai.state === 'ready' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        quack();
+                        askAI([]);
+                      }}
+                      className="mb-3 flex w-full items-center justify-center gap-2 rounded-md border border-brand-primary/40 bg-brand-primary/5 px-3 py-2 text-xs font-medium text-brand-primary hover:bg-brand-primary/10"
+                    >
+                      Ask the AI duck
+                      <span className="font-normal text-ink-muted">· {ai.model}, on this computer</span>
+                    </button>
+                  )}
+                  {ai.state === 'offline' && (
+                    <p className="mb-3 text-[11px] leading-snug text-ink-muted">
+                      The AI duck is offline. {ai.reason}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <div className="mb-3">
+                  <div className="max-h-64 space-y-2 overflow-y-auto pr-1" aria-live="polite">
+                    {chat.map((m, i) =>
+                      m.role === 'user' ? (
+                        <p
+                          key={i}
+                          className="ml-8 whitespace-pre-wrap rounded-lg rounded-br-none bg-zinc-100 px-3 py-2 text-sm text-ink-primary"
+                        >
+                          {m.content}
+                        </p>
+                      ) : m.error ? (
+                        <p key={i} className="rounded-lg bg-tint-overdue px-3 py-2 text-xs text-chip-overdue">
+                          {m.error}
+                        </p>
+                      ) : (
+                        <p key={i} className={`mr-4 whitespace-pre-wrap ${bubble}`}>
+                          {m.content || <span className="text-[#5C4400]/60">Thinking…</span>}
+                        </p>
+                      ),
+                    )}
+                    <div ref={chatEndRef} />
+                  </div>
+                  <form
+                    className="mt-2 flex gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      sendFollowUp();
+                    }}
+                  >
+                    <input
+                      value={followUp}
+                      onChange={(e) => setFollowUp(e.target.value)}
+                      placeholder={thinking ? 'The duck is thinking…' : 'Answer the duck'}
+                      aria-label="Reply to the AI duck"
+                      className={inputClass.replace('mt-1 ', '')}
+                    />
+                    <button
+                      type="submit"
+                      disabled={!followUp.trim() || thinking}
+                      className="shrink-0 rounded-md bg-brand-primary px-3 text-xs font-medium text-white hover:opacity-90 disabled:opacity-40"
+                    >
+                      Send
+                    </button>
+                  </form>
+                  <p className="mt-1.5 text-[11px] text-ink-muted">
+                    {ai.model ?? 'Local model'} via Ollama on this computer. It can be wrong, so check before you change code.
+                  </p>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    reset();
+                    quack();
+                  }}
+                  className="rounded-md px-2 py-1.5 text-xs text-ink-muted hover:bg-zinc-100"
+                >
+                  Start over
+                </button>
+                <span className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onCopy(`## Rubber duck notes${card ? ` — ${card.title}` : ''}\n${notes.join('\n')}`)}
+                    className="rounded-md px-2 py-1.5 text-xs font-medium text-brand-accent hover:bg-zinc-100"
+                  >
+                    Copy notes
+                  </button>
+                  {card && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSaveNotes(card.id, notes);
+                        setOpen(false);
+                        reset();
+                      }}
+                      className="rounded-md bg-brand-primary px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
+                    >
+                      Save to card
+                    </button>
+                  )}
+                </span>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      <button
+        type="button"
+        onClick={() => {
+          quack();
+          setOpen((o) => !o);
+        }}
+        aria-expanded={open}
+        aria-label={open ? 'Close the rubber duck' : 'Ask the rubber duck for help debugging'}
+        title="Rubber duck debugger"
+        className="flex h-14 w-14 items-center justify-center rounded-full bg-surface-card shadow-lg ring-1 ring-zinc-200 transition hover:-translate-y-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/50"
+      >
+        <span className={quacking ? 'duck-quack' : ''} onAnimationEnd={() => setQuacking(false)}>
+          <DuckIcon className="h-10 w-10" />
+        </span>
+      </button>
+    </div>
+  );
+}
+
 export default function App() {
   const [tasks, setTasks] = useLocalStorage('vibetracker.tasks', SEED_TASKS);
   const today = useToday();
@@ -2376,6 +2835,22 @@ export default function App() {
       prev.map((t) => (t.id === id ? { ...t, dueDate: iso, updatedAt: new Date().toISOString() } : t)),
     );
     showToast(`“${before.title}” is now due ${shortDate(iso)}.`);
+  };
+
+  // Rubber duck — append the session's notes to a task's context.
+  const saveDuckNotes = (id, lines) => {
+    const task = tasks.find((t) => t.id === id);
+    if (!task || !lines.length) return;
+    const stamp = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const block = `## Rubber duck (${stamp})\n${lines.join('\n')}`;
+    const context = task.context?.trim() ? `${task.context.trimEnd()}\n\n${block}` : block;
+    const now = new Date().toISOString();
+    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, context, contextUpdatedAt: now } : t)));
+    showToast(`Quack! Notes saved to “${task.title}”.`);
+  };
+  const copyDuckNotes = async (text) => {
+    const ok = await copyText(text);
+    showToast(ok ? 'Notes copied.' : "Couldn't copy — check clipboard permissions.");
   };
 
   const handOff = (id, name) => {
@@ -2602,6 +3077,7 @@ export default function App() {
         />
       )}
 
+      <RubberDuck tasks={tasks} onSaveNotes={saveDuckNotes} onCopy={copyDuckNotes} />
       <Toast toast={toast} />
       <LiveLayer peers={presence.peers} ripples={presence.ripples} />
     </div>

@@ -147,13 +147,14 @@ Fill in:
 
 - **Tracker name:** grabIT
 - **Tagline (one sentence):** grabIT is a tool helps to manage vibecoding projects through every stage.
-- **Tracker URL after deploy:** `<TODO>` (Vercel will give it to you)
+- **Tracker URL after deploy:** https://grabit-murex-xi.vercel.app/ 
 
 ## 12. Out of scope (do not build)
 
 - Authentication / accounts.
 - Real GitHub integration.
 - A real backend / shared database.
+  - Exception (secret sauce): the rubber duck can talk to a local AI model (Ollama) through a `/api/duck` route on the Vite dev server (`server/duckApi.js`). Tasks still live in localStorage; nothing is stored on the server. On the deployed static site the route does not exist and the duck falls back to its four questions.
 - Mobile responsive — desktop only is fine.
 - Multi-user support.
 - Real-time collaboration.
