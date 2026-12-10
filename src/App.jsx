@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 
 /**
  * Vibecoding Project Tracker — starter scaffold.
@@ -117,20 +117,214 @@ const SEED_TASKS = [
   },
 ];
 
-function TaskCard({ task }) {
+// Today's date as 'YYYY-MM-DD' in the user's local timezone.
+const todayISO = () => new Date().toLocaleDateString('en-CA');
+
+const newId = () =>
+  typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : String(Date.now());
+
+function blankTask() {
+  return {
+    title: '',
+    description: '',
+    type: 'feature',
+    status: 'todo',
+    assignee: TEAM[0],
+    dueDate: null,
+  };
+}
+
+const inputClass =
+  'mt-1 w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm text-ink-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/30';
+const labelClass = 'block text-xs font-medium text-ink-muted';
+
+/**
+ * Create / edit modal. `task` is null for create, or an existing Task for edit.
+ */
+function TaskModal({ task, onSave, onDelete, onClose }) {
+  const isEdit = Boolean(task?.id);
+  const [form, setForm] = useState(() => ({ ...blankTask(), ...task }));
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  // Close on Esc.
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const set = (field) => (e) =>
+    setForm((f) => ({ ...f, [field]: e.target.value }));
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    const title = form.title.trim();
+    if (!title) return;
+    onSave({ ...form, title, dueDate: form.dueDate || null });
+  };
+
   return (
-    <article className="rounded-lg border border-zinc-200 bg-surface-card p-3 transition-shadow hover:shadow-sm">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <form
+        onSubmit={handleSubmit}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="task-modal-title"
+        className="w-full max-w-md rounded-xl bg-white p-6 shadow-lg"
+      >
+        <h2 id="task-modal-title" className="mb-4 text-base font-semibold text-ink-primary">
+          {isEdit ? 'Edit task' : 'New task'}
+        </h2>
+
+        <div className="space-y-3">
+          <label className={labelClass}>
+            Title
+            <input
+              autoFocus
+              required
+              value={form.title}
+              onChange={set('title')}
+              className={inputClass}
+              placeholder="What needs doing?"
+            />
+          </label>
+
+          <label className={labelClass}>
+            Description
+            <textarea
+              rows={3}
+              value={form.description}
+              onChange={set('description')}
+              className={inputClass}
+            />
+          </label>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className={labelClass}>
+              Type
+              <select value={form.type} onChange={set('type')} className={inputClass}>
+                <option value="feature">Feature</option>
+                <option value="bug">Bug</option>
+              </select>
+            </label>
+
+            <label className={labelClass}>
+              Status
+              <select value={form.status} onChange={set('status')} className={inputClass}>
+                {STAGES.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className={labelClass}>
+              Assignee
+              <select value={form.assignee} onChange={set('assignee')} className={inputClass}>
+                {TEAM.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className={labelClass}>
+              Due date
+              <input
+                type="date"
+                value={form.dueDate ?? ''}
+                onChange={set('dueDate')}
+                className={inputClass}
+              />
+            </label>
+          </div>
+
+          {isEdit && (
+            <p className="text-xs text-ink-muted">Created {form.createdDate}</p>
+          )}
+        </div>
+
+        <div className="mt-6 flex items-center justify-between gap-2">
+          {isEdit ? (
+            confirmingDelete ? (
+              <div className="flex items-center gap-2 text-xs text-ink-primary">
+                <span>Delete this task? This can't be undone.</span>
+                <button
+                  type="button"
+                  onClick={() => onDelete(task.id)}
+                  className="rounded-md bg-red-600 px-2 py-1 font-medium text-white hover:bg-red-700"
+                >
+                  Delete
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(false)}
+                  className="rounded-md px-2 py-1 text-ink-muted hover:bg-zinc-100"
+                >
+                  Keep
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmingDelete(true)}
+                className="rounded-md px-3 py-2 text-sm text-red-600 hover:bg-red-50"
+              >
+                Delete
+              </button>
+            )
+          ) : (
+            <span />
+          )}
+
+          {!confirmingDelete && (
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-md px-3 py-2 text-sm text-ink-muted hover:bg-zinc-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-md bg-brand-primary px-3 py-2 text-sm font-medium text-white hover:opacity-90"
+              >
+                {isEdit ? 'Save' : 'Create'}
+              </button>
+            </div>
+          )}
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function TaskCard({ task, onOpen }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(task)}
+      className="w-full rounded-lg border border-zinc-200 bg-surface-card p-3 text-left transition-shadow hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-primary/40"
+    >
       <h3 className="text-sm font-medium text-ink-primary">{task.title}</h3>
       <p className="mt-2 text-xs text-ink-muted">
         <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-ink-primary">
           @{task.assignee}
         </span>
       </p>
-    </article>
+    </button>
   );
 }
 
-function Column({ stage, tasks }) {
+function Column({ stage, tasks, onOpen }) {
   return (
     <section className="flex min-h-[16rem] flex-col rounded-lg bg-zinc-100/70 p-3">
       <header className="mb-3 flex items-center justify-between">
@@ -145,7 +339,7 @@ function Column({ stage, tasks }) {
             Nothing here yet — drop a card in.
           </p>
         ) : (
-          tasks.map((task) => <TaskCard key={task.id} task={task} />)
+          tasks.map((task) => <TaskCard key={task.id} task={task} onOpen={onOpen} />)
         )}
       </div>
     </section>
@@ -155,9 +349,24 @@ function Column({ stage, tasks }) {
 export default function App() {
   const [tasks, setTasks] = useLocalStorage('vibetracker.tasks', SEED_TASKS);
 
-  // TODO M5 crud-modal:
-  //   const [editing, setEditing] = useState(null);
-  //
+  // null = modal closed; {} = creating; a Task = editing that task.
+  const [editing, setEditing] = useState(null);
+  const closeModal = useCallback(() => setEditing(null), []);
+
+  const saveTask = (task) => {
+    if (task.id) {
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, ...task } : t)));
+    } else {
+      setTasks((prev) => [...prev, { ...task, id: newId(), createdDate: todayISO() }]);
+    }
+    setEditing(null);
+  };
+
+  const deleteTask = (id) => {
+    setTasks((prev) => prev.filter((t) => t.id !== id));
+    setEditing(null);
+  };
+
   // TODO M11 project-deliverables:
   //   const [anchors, setAnchors] = useLocalStorage('vibetracker.anchors', [...]);
 
@@ -173,24 +382,37 @@ export default function App() {
             Starter
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => setEditing({})}
+          className="rounded-md bg-brand-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-brand-primary/40 focus:ring-offset-2"
+        >
+          + Task
+        </button>
       </header>
 
       {/* TODO M11 project-deliverables: render the Anchor Board (Presentation / Demo / Report / Documentation) above the board. */}
 
-      {/*
-        TODO M5 crud-modal:
-          Add a "+" button that opens a modal with every Task field.
-          Clicking a card should open the same modal in edit mode.
-      */}
       <main className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {STAGES.map((stage) => (
           <Column
             key={stage.id}
             stage={stage}
             tasks={tasks.filter((t) => t.status === stage.id)}
+            onOpen={setEditing}
           />
         ))}
       </main>
+
+      {editing && (
+        <TaskModal
+          key={editing.id ?? 'new'}
+          task={editing}
+          onSave={saveTask}
+          onDelete={deleteTask}
+          onClose={closeModal}
+        />
+      )}
     </div>
   );
 }
