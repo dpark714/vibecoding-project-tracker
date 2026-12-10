@@ -587,6 +587,15 @@ const labelClass = 'block text-xs font-medium text-ink-muted';
 /**
  * Create / edit modal. `task` is null for create, or an existing Task for edit.
  */
+/** Red asterisk after a required field's label. */
+function RequiredMark() {
+  return (
+    <span className="ml-0.5 text-due-overdue" aria-hidden="true">
+      *
+    </span>
+  );
+}
+
 function TaskModal({ task, today, onSave, onDelete, onCopy, onClose }) {
   const isEdit = Boolean(task?.id);
   const [form, setForm] = useState(() =>
@@ -610,14 +619,21 @@ function TaskModal({ task, today, onSave, onDelete, onCopy, onClose }) {
 
   const set = (field) => (e) =>
     setForm((f) => ({ ...f, [field]: e.target.value }));
+  // Required text fields: spaces alone don't count as filled in.
+  const setRequiredText = (field) => (e) => {
+    e.target.setCustomValidity(e.target.value.trim() ? '' : 'Please fill out this field.');
+    set(field)(e);
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
     const title = form.title.trim();
-    if (!title) return;
+    const description = form.description.trim();
+    if (!title || !description) return;
     onSave({
       ...form,
       title,
+      description,
       dueDate: form.dueDate || null,
       contextTool: form.contextTool || null,
       // Stamp automatically whenever the context text was edited.
@@ -642,27 +658,31 @@ function TaskModal({ task, today, onSave, onDelete, onCopy, onClose }) {
           <h2 id="task-modal-title" className="text-base font-semibold text-ink-primary">
             {isEdit ? 'Edit task' : 'New task'}
           </h2>
+          <p className="ml-auto text-xs text-ink-muted">
+            <RequiredMark /> Required
+          </p>
         </div>
 
         <div className="space-y-3">
           <label className={labelClass}>
-            Title
+            Title<RequiredMark />
             <input
               autoFocus
               required
               value={form.title}
-              onChange={set('title')}
+              onChange={setRequiredText('title')}
               className={inputClass}
               placeholder="What needs doing?"
             />
           </label>
 
           <label className={labelClass}>
-            Description
+            Description<RequiredMark />
             <textarea
               rows={3}
+              required
               value={form.description}
-              onChange={set('description')}
+              onChange={setRequiredText('description')}
               className={inputClass}
             />
           </label>
@@ -1325,25 +1345,6 @@ const MoonIcon = ({ className }) => (
     <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
   </svg>
 );
-const SunIcon = ({ className }) => (
-  <svg {...svgProps} className={className}>
-    <circle cx="12" cy="12" r="4" />
-    <path d="M12 2v2" />
-    <path d="M12 20v2" />
-    <path d="m4.93 4.93 1.41 1.41" />
-    <path d="m17.66 17.66 1.41 1.41" />
-    <path d="M2 12h2" />
-    <path d="M20 12h2" />
-    <path d="m6.34 17.66-1.41 1.41" />
-    <path d="m19.07 4.93-1.41 1.41" />
-  </svg>
-);
-const LeafIcon = ({ className }) => (
-  <svg {...svgProps} className={className}>
-    <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
-    <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
-  </svg>
-);
 const AlertIcon = ({ className }) => (
   <svg {...svgProps} className={className}>
     <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
@@ -1581,65 +1582,16 @@ function PresenceStack({ self, peers, viewer }) {
  * M12 — themes.
  * ------------------------------------------------------------------------ */
 export const THEMES = [
-  { id: 'calm', label: 'Calm', Icon: LeafIcon, note: 'Calm mode. Just the next task.' },
-  { id: 'sunny', label: 'Sunny', Icon: SunIcon, note: 'Sunny mode. Ship something cheerful.' },
-  { id: 'night-owl', label: 'Night Owl', Icon: MoonIcon, note: 'Night owl mode. Late shift, steady hands.' },
+  { id: 'calm', label: 'Calm' },
+  { id: 'sunny', label: 'Sunny' },
+  { id: 'night-owl', label: 'Night Owl' },
 ];
 
-/** The night owl, still at the laptop. */
-function OwlMascot() {
-  return (
-    <svg viewBox="0 0 64 64" className="h-12 w-12 shrink-0" aria-hidden="true">
-      <path d="M17 24 L18 10 L27 19 Z" fill="#3B4A6B" />
-      <path d="M47 24 L46 10 L37 19 Z" fill="#3B4A6B" />
-      <ellipse cx="32" cy="35" rx="18" ry="20" fill="#3B4A6B" />
-      <ellipse cx="32" cy="42" rx="11" ry="12" fill="#55688F" />
-      <circle cx="25" cy="29" r="7" fill="#F2E6C9" />
-      <circle cx="39" cy="29" r="7" fill="#F2E6C9" />
-      <circle cx="25" cy="30" r="3.4" fill="#F2B544" />
-      <circle cx="39" cy="30" r="3.4" fill="#F2B544" />
-      <circle cx="25" cy="30" r="1.6" fill="#0D1424" />
-      <circle cx="39" cy="30" r="1.6" fill="#0D1424" />
-      <path d="M30 35 L34 35 L32 39 Z" fill="#F2B544" />
-      <rect x="19" y="46" width="26" height="11" rx="1.5" fill="#8C84FF" />
-      <rect x="21" y="48" width="22" height="7" rx="1" fill="#C9C5FF" />
-      <rect x="15" y="57" width="34" height="2.5" rx="1.25" fill="#8C84FF" />
-    </svg>
-  );
-}
-
-/** The sunny mood: a cheerful sun. */
-function SunMascot() {
-  return (
-    <svg viewBox="0 0 64 64" className="h-12 w-12 shrink-0" aria-hidden="true">
-      {Array.from({ length: 10 }).map((_, i) => (
-        <rect
-          key={i}
-          x="30"
-          y="3"
-          width="4"
-          height="10"
-          rx="2"
-          fill="#FFB23F"
-          transform={`rotate(${i * 36} 32 32)`}
-        />
-      ))}
-      <circle cx="32" cy="32" r="15" fill="#FFC93C" />
-      <circle cx="26.5" cy="30" r="1.8" fill="#1B2559" />
-      <circle cx="37.5" cy="30" r="1.8" fill="#1B2559" />
-      <circle cx="23" cy="35" r="2.2" fill="#FF4F7B" opacity="0.5" />
-      <circle cx="41" cy="35" r="2.2" fill="#FF4F7B" opacity="0.5" />
-      <path d="M26.5 36 Q32 41 37.5 36" stroke="#1B2559" strokeWidth="2" fill="none" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 function ThemeSwitcher({ theme, onTheme }) {
-  const current = THEMES.find((t) => t.id === theme) ?? THEMES[0];
   return (
-    <div className="space-y-2">
+    <div>
       <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-1 rounded-lg bg-zinc-200/60 p-1">
-        {THEMES.map(({ id, label, Icon }) => (
+        {THEMES.map(({ id, label }) => (
           <button
             key={id}
             type="button"
@@ -1647,19 +1599,13 @@ function ThemeSwitcher({ theme, onTheme }) {
             aria-checked={theme === id}
             onClick={() => onTheme(id)}
             title={label}
-            className={`flex flex-col items-center gap-0.5 whitespace-nowrap rounded-md px-0 py-1.5 text-[11px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 ${
+            className={`whitespace-nowrap rounded-md px-0 py-1.5 text-[11px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 ${
               theme === id ? 'bg-surface-card font-medium text-ink-primary shadow-sm' : 'text-ink-muted hover:text-ink-primary'
             }`}
           >
-            <Icon className="h-3.5 w-3.5" />
             {label}
           </button>
         ))}
-      </div>
-      <div className="flex items-center gap-2">
-        {theme === 'night-owl' && <OwlMascot />}
-        {theme === 'sunny' && <SunMascot />}
-        <p className="text-xs leading-snug text-ink-muted">{current.note}</p>
       </div>
     </div>
   );
@@ -2098,23 +2044,15 @@ function Column({ stage, tasks, wipCount, today, onOpen, onDropTask, onHandOff, 
         <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-primary">
           {stage.label}
         </h2>
-        {limit ? (
-          <span
-            title={`WIP limit: ${limit} tasks for the whole team`}
-            className={`inline-flex items-center gap-1 text-xs tabular-nums ${
-              wip === 'over'
-                ? 'font-semibold text-chip-overdue'
-                : wip === 'at'
-                  ? 'font-medium text-chip-warning'
-                  : 'text-ink-muted'
-            }`}
-          >
-            {wip !== 'ok' && <AlertIcon className="h-3.5 w-3.5" />}
-            {wipCount}/{limit}
-          </span>
-        ) : (
-          <span className="text-xs text-ink-muted">{tasks.length}</span>
-        )}
+        <span
+          title={limit ? `${tasks.length} cards shown · team WIP limit ${limit} (${wipCount} in this stage)` : `${tasks.length} cards`}
+          className={`inline-flex items-center gap-1 text-xs tabular-nums ${
+            wip === 'over' ? 'font-semibold text-chip-overdue' : wip === 'at' ? 'font-medium text-chip-warning' : 'text-ink-muted'
+          }`}
+        >
+          {wip === 'over' || wip === 'at' ? <AlertIcon className="h-3.5 w-3.5" /> : null}
+          {tasks.length}
+        </span>
       </header>
       {wip === 'over' && (
         <p
@@ -2124,9 +2062,6 @@ function Column({ stage, tasks, wipCount, today, onOpen, onDropTask, onHandOff, 
           <AlertIcon className="mt-px h-3.5 w-3.5 shrink-0" />
           Over the WIP limit ({wipCount}/{limit}). Finish or hand off a task before starting another.
         </p>
-      )}
-      {wip === 'at' && (
-        <p className="mb-2 text-[11px] text-chip-warning">At the WIP limit — finish one before pulling more.</p>
       )}
       <div className="flex flex-1 flex-col gap-2">
         {tasks.length === 0 ? (
@@ -2147,6 +2082,219 @@ function Column({ stage, tasks, wipCount, today, onOpen, onDropTask, onHandOff, 
         )}
       </div>
     </section>
+  );
+}
+
+/* ---------------------------------------------------------------------------
+ * Calendar views — the same tasks laid out by due date, a week or a month at a
+ * time. Drag a task onto another day to move its due date.
+ * ------------------------------------------------------------------------ */
+const toISODate = (date) => date.toLocaleDateString('en-CA');
+const addDays = (iso, n) => {
+  const d = parseISODate(iso);
+  d.setDate(d.getDate() + n);
+  return toISODate(d);
+};
+/** Monday of the week containing `iso`. */
+const startOfWeek = (iso) => addDays(iso, -((parseISODate(iso).getDay() + 6) % 7));
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const MONTH_CAP = 3; // tasks shown per day in month view before "+N more"
+
+const ChevronIcon = ({ className }) => (
+  <svg {...svgProps} className={className}>
+    <path d="m15 18-6-6 6-6" />
+  </svg>
+);
+
+export const BOARD_VIEWS = [
+  { id: 'board', label: 'Board' },
+  { id: 'week', label: 'Week' },
+  { id: 'month', label: 'Month' },
+];
+
+function ViewSwitcher({ view, onView }) {
+  return (
+    <div role="radiogroup" aria-label="Board view" className="inline-flex gap-0.5 rounded-lg bg-zinc-200/60 p-0.5">
+      {BOARD_VIEWS.map(({ id, label }) => (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={view === id}
+          onClick={() => onView(id)}
+          className={`rounded-md px-3 py-1 text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 ${
+            view === id ? 'bg-surface-card font-medium text-ink-primary shadow-sm' : 'text-ink-muted hover:text-ink-primary'
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function CalendarTask({ task, today, compact, onOpen }) {
+  const due = dueInfo(task, today);
+  const tint = due ? DUE_STYLES[due.state].card : 'border-zinc-200 bg-surface-card';
+  const stage = STAGES.find((s) => s.id === task.status);
+  return (
+    <button
+      type="button"
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData('text/plain', task.id);
+        e.dataTransfer.effectAllowed = 'move';
+      }}
+      onClick={() => onOpen(task)}
+      title={`${task.title} — ${task.assignee}, ${stage?.label ?? task.status}`}
+      className={`block w-full rounded-md border border-l-4 ${tint} ${typeStyle(task.type).stripe} text-left transition hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 ${
+        compact ? 'px-1.5 py-1' : 'px-2 py-1.5'
+      }`}
+    >
+      <span className="flex items-center gap-1.5">
+        <Avatar name={task.assignee} size="xs" />
+        <span
+          className={`min-w-0 flex-1 text-xs font-medium text-ink-primary ${
+            compact ? 'truncate' : 'line-clamp-2'
+          } ${task.status === 'done' ? 'line-through decoration-zinc-400' : ''}`}
+        >
+          {task.title}
+        </span>
+      </span>
+      {!compact && <span className="mt-1 block text-[11px] text-ink-muted">{stage?.label}</span>}
+    </button>
+  );
+}
+
+function CalendarView({ mode, tasks, today, onOpen, onReschedule, onShowWeek }) {
+  const [cursor, setCursor] = useState(today);
+  const [overDay, setOverDay] = useState(null);
+
+  const cursorDate = parseISODate(cursor);
+  const monthStart = toISODate(new Date(cursorDate.getFullYear(), cursorDate.getMonth(), 1));
+  const monthEnd = toISODate(new Date(cursorDate.getFullYear(), cursorDate.getMonth() + 1, 0));
+  const first = mode === 'week' ? startOfWeek(cursor) : startOfWeek(monthStart);
+  const dayCount = mode === 'week' ? 7 : Math.round((parseISODate(addDays(startOfWeek(monthEnd), 7)) - parseISODate(first)) / 86_400_000);
+  const days = Array.from({ length: dayCount }, (_, i) => addDays(first, i));
+
+  const step = (dir) => {
+    if (mode === 'week') setCursor(addDays(cursor, dir * 7));
+    else setCursor(toISODate(new Date(cursorDate.getFullYear(), cursorDate.getMonth() + dir, 1)));
+  };
+
+  const fmt = (iso, opts) => parseISODate(iso).toLocaleDateString('en-GB', opts);
+  const rangeLabel =
+    mode === 'week'
+      ? `${fmt(days[0], { day: 'numeric', month: 'short' })} – ${fmt(days[6], { day: 'numeric', month: 'short', year: 'numeric' })}`
+      : fmt(monthStart, { month: 'long', year: 'numeric' });
+
+  const byDay = {};
+  for (const t of tasks) if (t.dueDate) (byDay[t.dueDate] ??= []).push(t);
+  const undated = tasks.filter((t) => !t.dueDate);
+  const inRange = days.reduce((n, d) => n + (byDay[d]?.length ?? 0), 0);
+
+  const navBtn =
+    'inline-flex h-7 items-center justify-center rounded-md px-2 text-xs text-ink-muted ring-1 ring-zinc-200 hover:bg-zinc-100 hover:text-ink-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40';
+
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => step(-1)} className={navBtn} aria-label={`Previous ${mode}`}>
+          <ChevronIcon className="h-3.5 w-3.5" />
+        </button>
+        <button type="button" onClick={() => setCursor(today)} className={navBtn}>
+          Today
+        </button>
+        <button type="button" onClick={() => step(1)} className={navBtn} aria-label={`Next ${mode}`}>
+          <ChevronIcon className="h-3.5 w-3.5 rotate-180" />
+        </button>
+        <h3 className="ml-1 font-display text-sm font-semibold text-ink-primary" aria-live="polite">
+          {rangeLabel}
+        </h3>
+        <span className="text-xs text-ink-muted">
+          {inRange === 0 ? 'Nothing due' : `${inRange} ${inRange === 1 ? 'task' : 'tasks'}`}
+        </span>
+      </div>
+
+      <div className="-mx-1 overflow-x-auto px-1 pb-2">
+        <div className="grid min-w-[720px] grid-cols-7 gap-px overflow-hidden rounded-lg bg-zinc-200 ring-1 ring-zinc-200">
+          {WEEKDAYS.map((d) => (
+            <div key={d} className="bg-zinc-100 px-2 py-1.5 text-[11px] font-medium text-ink-muted">
+              {d}
+            </div>
+          ))}
+          {days.map((iso) => {
+            const list = byDay[iso] ?? [];
+            const outside = mode === 'month' && (iso < monthStart || iso > monthEnd);
+            const isToday = iso === today;
+            const shown = mode === 'month' ? list.slice(0, MONTH_CAP) : list;
+            const hidden = list.length - shown.length;
+            return (
+              <div
+                key={iso}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (overDay !== iso) setOverDay(iso);
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget)) setOverDay(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setOverDay(null);
+                  const id = e.dataTransfer.getData('text/plain');
+                  if (id) onReschedule(id, iso);
+                }}
+                className={`flex flex-col gap-1 p-1.5 ${mode === 'week' ? 'min-h-[16rem]' : 'min-h-[7rem]'} ${
+                  outside ? 'bg-zinc-50' : 'bg-surface-card'
+                } ${overDay === iso ? 'outline-dashed outline-2 -outline-offset-2 outline-brand-primary' : ''}`}
+              >
+                <span
+                  className={`inline-flex h-6 w-6 items-center justify-center self-start rounded-full text-xs tabular-nums ${
+                    isToday
+                      ? 'bg-brand-primary font-semibold text-white'
+                      : outside
+                        ? 'text-zinc-400'
+                        : 'text-ink-primary'
+                  }`}
+                  aria-label={fmt(iso, { weekday: 'long', day: 'numeric', month: 'long' }) + (isToday ? ' (today)' : '')}
+                >
+                  {parseISODate(iso).getDate()}
+                </span>
+                {shown.map((t) => (
+                  <CalendarTask key={t.id} task={t} today={today} compact={mode === 'month'} onOpen={onOpen} />
+                ))}
+                {hidden > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCursor(iso);
+                      onShowWeek();
+                    }}
+                    className="self-start rounded px-1 text-[11px] font-medium text-brand-accent hover:bg-zinc-100"
+                  >
+                    +{hidden} more
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {undated.length > 0 && (
+        <div className="mt-4">
+          <p className="mb-2 text-xs font-medium text-ink-muted">No due date · {undated.length}</p>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {undated.map((t) => (
+              <CalendarTask key={t.id} task={t} today={today} compact onOpen={onOpen} />
+            ))}
+          </div>
+        </div>
+      )}
+      <p className="mt-3 text-[11px] text-ink-muted">Drag a task onto another day to change its due date.</p>
+    </div>
   );
 }
 
@@ -2220,6 +2368,16 @@ export default function App() {
 
   useEffect(() => () => Object.values(timers.current).forEach(clearTimeout), []);
 
+  // Calendar views — dropping a task on another day moves its due date.
+  const reschedule = (id, iso) => {
+    const before = tasks.find((t) => t.id === id);
+    if (!before || before.dueDate === iso) return;
+    setTasks((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, dueDate: iso, updatedAt: new Date().toISOString() } : t)),
+    );
+    showToast(`“${before.title}” is now due ${shortDate(iso)}.`);
+  };
+
   const handOff = (id, name) => {
     setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, assignee: name } : t)));
     acknowledgeHandOff(id, name);
@@ -2265,6 +2423,7 @@ export default function App() {
   const [assignee, setAssignee] = useState(null);
   const [query, setQuery] = useState('');
   const [view, setView] = useState('tracker'); // 'tracker' | 'leaderboard'
+  const [boardView, setBoardView] = useState('board'); // 'board' | 'week' | 'month'
   const searchRef = useRef(null);
   const now = useNow();
 
@@ -2347,7 +2506,7 @@ export default function App() {
           searchRef={searchRef}
           onNewTask={() => setEditing({})}
           showSearch={view === 'tracker'}
-          presence={<PresenceStack self={presence.self} peers={presence.peers} viewer={viewer} />}
+          presence={presence.peers.length ? <PresenceStack self={presence.self} peers={presence.peers} viewer={viewer} /> : null}
         />
 
         <main className="mx-auto max-w-[1400px] space-y-10 px-4 pb-16 pt-6 sm:px-6">
@@ -2369,6 +2528,7 @@ export default function App() {
                   : `${tasks.length} tasks`
               }
             >
+              <div className="flex flex-wrap items-center gap-3">
               {filtering && (
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   {assignee && (
@@ -2394,7 +2554,19 @@ export default function App() {
                   </button>
                 </div>
               )}
+              <ViewSwitcher view={boardView} onView={setBoardView} />
+              </div>
             </SectionHeader>
+            {boardView !== 'board' ? (
+              <CalendarView
+                mode={boardView}
+                tasks={visibleTasks}
+                today={today}
+                onOpen={setEditing}
+                onReschedule={reschedule}
+                onShowWeek={() => setBoardView('week')}
+              />
+            ) : (
             <div className="-mx-1 grid auto-cols-[minmax(220px,1fr)] grid-flow-col gap-4 overflow-x-auto px-1 pb-2">
               {STAGES.map((stage) => (
                 <Column
@@ -2410,6 +2582,7 @@ export default function App() {
                 />
               ))}
             </div>
+            )}
           </section>
 
           </>

@@ -47,7 +47,7 @@ The later milestones build on this model. New fields may be added, but record ea
 Task = {
   id: string,                    // uuid or timestamp string
   title: string,
-  description: string,
+  description: string,            // required in the task form
   type: 'feature' | 'bug',       // visual color coding
   status: 'todo' | 'in-progress' | 'review' | 'done',
   assignee: string,              // you or one of your AI teammates from §8

@@ -121,8 +121,8 @@ Three themes, switched from the sidebar and saved in the browser. The §2 palett
 | `text-primary` | #18181B | #1B2559 | #E8ECF5 |
 | `text-muted` | #6B6B76 | #5B6690 | #8C98B3 |
 
-- **Sunny:** an airy blue page with a bubblegum-pink primary, plus a smiling sun in the sidebar.
-- **Night Owl:** deep navy with a lamp-amber accent, plus an owl still working at its laptop in the sidebar.
+- **Sunny:** an airy blue page with a bubblegum-pink primary.
+- **Night Owl:** deep navy with a lamp-amber accent.
 - The values live as CSS variables in `src/index.css`; `tailwind.config.js` maps the tokens to them.
 
 ---
