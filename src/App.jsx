@@ -133,6 +133,19 @@ const SEED_TASKS = [
     assignee: 'Claude',
     dueDate: offsetISO(0), // due today → warning
     createdDate: offsetISO(-1),
+    context: `## Background
+- M5 crud-modal: one modal for create + edit, opened from "+" or a card click.
+
+## Constraints
+- Every Task field from PRD §5; style per DESIGN.md §4 (max-w-md, rounded-xl).
+
+## Tried so far
+- Native confirm() for delete — swapped for an inline confirm step.
+
+## Pick up
+- Close on Esc and backdrop click; check keyboard focus order.`,
+    contextTool: 'Claude',
+    contextUpdatedAt: new Date(Date.now() - 2 * 3_600_000).toISOString(), // 2 h ago
   },
   {
     id: 't3',
@@ -261,6 +274,42 @@ const newId = () =>
     ? crypto.randomUUID()
     : String(Date.now());
 
+// M9 context — where a task's context was last used (PRD §5 `contextTool`).
+export const CONTEXT_TOOLS = ['Claude', 'ChatGPT', 'Cursor', 'Lovable', 'Replit', 'Other'];
+
+// Placeholder briefing that new tasks start with. Markdown, so M10 can paste it as-is.
+export const CONTEXT_TEMPLATE = `## Background
+- 
+
+## Constraints
+- 
+
+## Tried so far
+- 
+
+## Pick up
+- `;
+
+// ISO timestamp → "just now" / "5 min ago" / "2 h ago" / "3 d ago".
+function timeAgo(iso, now) {
+  const mins = Math.floor((now - new Date(iso).getTime()) / 60_000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return `${Math.floor(hours / 24)} d ago`;
+}
+
+/** Current time in ms, refreshed every 30 s so "x ago" hints stay accurate. */
+function useNow(intervalMs = 30_000) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(id);
+  }, [intervalMs]);
+  return now;
+}
+
 function blankTask() {
   return {
     title: '',
@@ -269,6 +318,9 @@ function blankTask() {
     status: 'todo',
     assignee: TEAM[0],
     dueDate: null,
+    context: CONTEXT_TEMPLATE,
+    contextTool: null,
+    contextUpdatedAt: null,
   };
 }
 
@@ -362,8 +414,17 @@ const labelClass = 'block text-xs font-medium text-ink-muted';
  */
 function TaskModal({ task, today, onSave, onDelete, onClose }) {
   const isEdit = Boolean(task?.id);
-  const [form, setForm] = useState(() => ({ ...blankTask(), ...task }));
+  const [form, setForm] = useState(() =>
+    isEdit
+      ? { context: '', contextTool: null, contextUpdatedAt: null, ...task }
+      : { ...blankTask(), ...task },
+  );
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const now = useNow();
+
+  // The context text the modal opened with — used to detect edits.
+  const originalContext = isEdit ? task.context ?? '' : CONTEXT_TEMPLATE;
+  const contextEdited = form.context !== originalContext;
 
   // Close on Esc.
   useEffect(() => {
@@ -379,7 +440,14 @@ function TaskModal({ task, today, onSave, onDelete, onClose }) {
     e.preventDefault();
     const title = form.title.trim();
     if (!title) return;
-    onSave({ ...form, title, dueDate: form.dueDate || null });
+    onSave({
+      ...form,
+      title,
+      dueDate: form.dueDate || null,
+      contextTool: form.contextTool || null,
+      // Stamp automatically whenever the context text was edited.
+      contextUpdatedAt: contextEdited ? new Date().toISOString() : form.contextUpdatedAt ?? null,
+    });
   };
 
   return (
@@ -392,7 +460,7 @@ function TaskModal({ task, today, onSave, onDelete, onClose }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="task-modal-title"
-        className={`w-full max-w-md rounded-xl border-t-4 ${typeStyle(form.type).topStripe} bg-white p-6 shadow-lg`}
+        className={`max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border-t-4 ${typeStyle(form.type).topStripe} bg-white p-6 shadow-lg`}
       >
         <div className="mb-4 flex items-center gap-2">
           <TypeBadge type={form.type} />
@@ -493,6 +561,58 @@ function TaskModal({ task, today, onSave, onDelete, onClose }) {
               <DueChip info={dueInfo(form, today)} />
             </div>
           )}
+
+          {/* M9 context — curated briefing for the next AI teammate (or future you). */}
+          <section className="space-y-2 border-t border-zinc-100 pt-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <label htmlFor="task-context" className="text-xs font-semibold text-ink-primary">
+                Context
+                <span className="ml-1.5 font-normal text-ink-muted">Markdown · briefing for whoever picks this up</span>
+              </label>
+              <span className="shrink-0 text-[11px] text-ink-muted" aria-live="polite">
+                {contextEdited
+                  ? 'Edited · saves on Save'
+                  : form.contextUpdatedAt
+                    ? `Last updated ${timeAgo(form.contextUpdatedAt, now)}`
+                    : 'Not updated yet'}
+              </span>
+            </div>
+            <textarea
+              id="task-context"
+              rows={9}
+              value={form.context}
+              onChange={set('context')}
+              spellCheck={false}
+              placeholder="What should the next AI teammate know?"
+              className={`${inputClass.replace('mt-1 ', '').replace('text-sm ', '')} font-mono text-xs leading-relaxed`}
+            />
+            <div className="flex items-center justify-between gap-2">
+              <label className="flex items-center gap-2 text-xs text-ink-muted">
+                AI tool
+                <select
+                  value={form.contextTool ?? ''}
+                  onChange={set('contextTool')}
+                  className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs text-ink-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/30"
+                >
+                  <option value="">— optional —</option>
+                  {CONTEXT_TOOLS.map((tool) => (
+                    <option key={tool} value={tool}>
+                      {tool}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {!form.context.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, context: CONTEXT_TEMPLATE }))}
+                  className="rounded-md px-2 py-1 text-xs text-brand-accent hover:bg-zinc-100"
+                >
+                  Insert template
+                </button>
+              )}
+            </div>
+          </section>
 
           {isEdit && (
             <div className="space-y-0.5 text-xs text-ink-muted">
