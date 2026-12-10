@@ -95,10 +95,9 @@ You build this tracker on your own, but you don't vibecode alone: the AI tools y
 
 | Slot | Name | Role |
 |---|---|---|
-| You | `<TODO your name>` | GitHub handle: `<TODO>` |
-| AI teammate 1 | `<TODO e.g. Claude>` | `<TODO what you hand it, e.g. "scaffolding and refactors">` |
-| AI teammate 2 | `<TODO e.g. Cursor>` | `<TODO>` |
-| AI teammate 3 (optional) | `<TODO>` | `<TODO>` |
+| You | Dahyeon | GitHub handle: dpark714 |
+| AI teammate 1 | Claude | Ideation, Designing, Shipping |
+| AI teammate 2 | Antigravity | Using Claude on Antigrivity, Github integration|
 
 These names become the **only** allowed values for `Task.assignee`. No auth, just a dropdown. Copy the same names into the `TEAM` constant in `src/App.jsx`.
 
@@ -143,8 +142,8 @@ Keep the Context field of each real task up to date as you work. By the end of t
 
 Fill in:
 
-- **Tracker name:** `<TODO>`
-- **Tagline (one sentence):** `<TODO>`
+- **Tracker name:** grabIT
+- **Tagline (one sentence):** grabIT is a tool helps to manage vibecoding projects through every stage.
 - **Tracker URL after deploy:** `<TODO>` (Vercel will give it to you)
 
 ## 12. Out of scope (do not build)
