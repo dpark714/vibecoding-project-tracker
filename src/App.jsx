@@ -44,7 +44,7 @@ export const STAGES = [
 
 // Replace these placeholders with your name and your AI teammates from PRD §8 before M4.
 // They become the only valid values for `Task.assignee`.
-export const TEAM = [Dahyeon, Claude, Antigravity];
+export const TEAM = ['Dahyeon', 'Claude', 'Antigravity'];
 
 /**
  * A tiny localStorage hook — survives reloads, no library needed.
@@ -73,10 +73,88 @@ export function useLocalStorage(key, initialValue) {
   return [value, setValue];
 }
 
+// Seed data shown on first load (before anything is saved to localStorage).
+const SEED_TASKS = [
+  {
+    id: 't1',
+    title: 'Set up the Kanban board layout',
+    description: 'Render the four columns from STAGES.',
+    type: 'feature',
+    status: 'done',
+    assignee: 'Dahyeon',
+    dueDate: '2026-12-09',
+    createdDate: '2026-12-08',
+  },
+  {
+    id: 't2',
+    title: 'Build the create / edit task modal',
+    description: 'Every Task field, opened from "+" or a card click.',
+    type: 'feature',
+    status: 'in-progress',
+    assignee: 'Claude',
+    dueDate: '2026-12-12',
+    createdDate: '2026-12-09',
+  },
+  {
+    id: 't3',
+    title: 'Fix blank screen on first load',
+    description: 'TEAM names were unquoted identifiers.',
+    type: 'bug',
+    status: 'review',
+    assignee: 'Antigravity',
+    dueDate: '2026-12-11',
+    createdDate: '2026-12-10',
+  },
+  {
+    id: 't4',
+    title: 'Add feature vs. bug color coding',
+    description: 'Use the DESIGN.md §2 type colors.',
+    type: 'feature',
+    status: 'todo',
+    assignee: 'Dahyeon',
+    dueDate: '2026-12-15',
+    createdDate: '2026-12-10',
+  },
+];
+
+function TaskCard({ task }) {
+  return (
+    <article className="rounded-lg border border-zinc-200 bg-surface-card p-3 transition-shadow hover:shadow-sm">
+      <h3 className="text-sm font-medium text-ink-primary">{task.title}</h3>
+      <p className="mt-2 text-xs text-ink-muted">
+        <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-ink-primary">
+          @{task.assignee}
+        </span>
+      </p>
+    </article>
+  );
+}
+
+function Column({ stage, tasks }) {
+  return (
+    <section className="flex min-h-[16rem] flex-col rounded-lg bg-zinc-100/70 p-3">
+      <header className="mb-3 flex items-center justify-between">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-primary">
+          {stage.label}
+        </h2>
+        <span className="text-xs text-ink-muted">{tasks.length}</span>
+      </header>
+      <div className="flex flex-1 flex-col gap-2">
+        {tasks.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-zinc-300 p-4 text-center text-xs text-ink-muted">
+            Nothing here yet — drop a card in.
+          </p>
+        ) : (
+          tasks.map((task) => <TaskCard key={task.id} task={task} />)
+        )}
+      </div>
+    </section>
+  );
+}
+
 export default function App() {
-  // TODO M4 data-model:
-  //   const [tasks, setTasks] = useLocalStorage('vibetracker.tasks', [/* 3-4 seed tasks */]);
-  //
+  const [tasks, setTasks] = useLocalStorage('vibetracker.tasks', SEED_TASKS);
+
   // TODO M5 crud-modal:
   //   const [editing, setEditing] = useState(null);
   //
@@ -100,17 +178,18 @@ export default function App() {
       {/* TODO M11 project-deliverables: render the Anchor Board (Presentation / Demo / Report / Documentation) above the board. */}
 
       {/*
-        TODO M4 data-model:
-          Render a Kanban board with the four columns from STAGES.
-          Each column should display the tasks whose status matches its id.
-          Pre-populate 3-4 mock tasks so the board isn't empty on first load.
-
         TODO M5 crud-modal:
           Add a "+" button that opens a modal with every Task field.
           Clicking a card should open the same modal in edit mode.
       */}
-      <main className="flex h-64 items-center justify-center rounded-lg border-2 border-dashed border-slate-300 text-slate-400">
-        Build the four-column board here · M4
+      <main className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {STAGES.map((stage) => (
+          <Column
+            key={stage.id}
+            stage={stage}
+            tasks={tasks.filter((t) => t.status === stage.id)}
+          />
+        ))}
       </main>
     </div>
   );

@@ -9,6 +9,6 @@ html, body, #root {
 body {
   font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  background-color: #f8fafc; /* slate-50 */
-  color: #0f172a;            /* slate-900 */
+  background-color: #F7F7F8; /* DESIGN.md surface-page */
+  color: #18181B;            /* DESIGN.md text-primary */
 }
