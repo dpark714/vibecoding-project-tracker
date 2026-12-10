@@ -501,7 +501,7 @@ const newId = () =>
     : String(Date.now());
 
 // M9 context — where a task's context was last used (PRD §5 `contextTool`).
-export const CONTEXT_TOOLS = ['Claude', 'ChatGPT', 'Cursor', 'Lovable', 'Replit', 'Other'];
+export const CONTEXT_TOOLS = ['Claude', 'Antigravity', 'ChatGPT', 'Cursor', 'Lovable', 'Replit', 'Other'];
 
 // Placeholder briefing that new tasks start with. Markdown, so M10 can paste it as-is.
 export const CONTEXT_TEMPLATE = `## Background
@@ -544,7 +544,7 @@ function blankTask() {
     status: 'todo',
     assignee: TEAM[0],
     dueDate: null,
-    context: CONTEXT_TEMPLATE,
+    context: '',
     contextTool: null,
     contextUpdatedAt: null,
   };
@@ -599,7 +599,6 @@ export const TYPE_STYLES = {
     label: 'Feature',
     Icon: FeatureIcon,
     stripe: 'border-l-feature',   // left accent stripe on cards
-    topStripe: 'border-t-feature', // top accent stripe on the modal
     text: 'text-feature',
     chip: 'bg-feature/10 text-feature',
     active: 'border-feature bg-feature/10 text-feature',
@@ -608,7 +607,6 @@ export const TYPE_STYLES = {
     label: 'Bug',
     Icon: BugIcon,
     stripe: 'border-l-bug',
-    topStripe: 'border-t-bug',
     text: 'text-bug',
     chip: 'bg-bug/10 text-bug',
     active: 'border-bug bg-bug/10 text-bug',
@@ -651,19 +649,14 @@ function TaskModal({ task, today, onSave, onDelete, onCopy, onClose }) {
   const isEdit = Boolean(task?.id);
   const [form, setForm] = useState(() =>
     isEdit
-      ? {
-          contextTool: null,
-          contextUpdatedAt: null,
-          ...task,
-          context: task.context?.trim() ? task.context : CONTEXT_TEMPLATE,
-        }
+      ? { context: '', contextTool: null, contextUpdatedAt: null, ...task }
       : { ...blankTask(), ...task },
   );
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const now = useNow();
 
   // The context text the modal opened with — used to detect edits.
-  const originalContext = isEdit && task.context?.trim() ? task.context : CONTEXT_TEMPLATE;
+  const originalContext = isEdit ? task.context ?? '' : '';
   const contextEdited = form.context !== originalContext;
 
   // Close on Esc.
@@ -707,8 +700,10 @@ function TaskModal({ task, today, onSave, onDelete, onCopy, onClose }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="task-modal-title"
-        className={`max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border-t-4 ${typeStyle(form.type).topStripe} bg-surface-card p-6 shadow-lg`}
+        className={`flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-xl border border-l-4 border-zinc-200 ${typeStyle(form.type).stripe} bg-surface-card shadow-lg`}
       >
+        {/* Same left accent as the card. Scrolling happens inside, so the scrollbar stays within the rounded edge. */}
+        <div className="min-h-0 overflow-y-auto p-6">
         <div className="mb-4 flex items-center gap-2">
           <TypeBadge type={form.type} />
           <h2 id="task-modal-title" className="text-base font-semibold text-ink-primary">
@@ -853,19 +848,27 @@ function TaskModal({ task, today, onSave, onDelete, onCopy, onClose }) {
                   ))}
                 </select>
               </label>
-              {!form.context.trim() && (
-                <button
-                  type="button"
-                  onClick={() => setForm((f) => ({ ...f, context: CONTEXT_TEMPLATE }))}
-                  className="rounded-md px-2 py-1 text-xs text-brand-accent hover:bg-zinc-100"
-                >
-                  Insert template
-                </button>
-              )}
-              <CopyContextButton
-                onCopy={() => onCopy({ ...form, title: form.title.trim() })}
-                className={form.context.trim() ? 'ml-auto' : ''}
-              />
+              <span className="flex items-center gap-1">
+                {!form.context.trim() ? (
+                  <button
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, context: CONTEXT_TEMPLATE }))}
+                    className="rounded-md px-2 py-1 text-xs text-brand-accent hover:bg-zinc-100"
+                  >
+                    Insert template
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, context: '' }))}
+                    title="Empty the context field. Cancel still keeps the saved version."
+                    className="rounded-md px-2 py-1 text-xs text-ink-muted hover:bg-zinc-100 hover:text-chip-overdue"
+                  >
+                    Reset
+                  </button>
+                )}
+                <CopyContextButton onCopy={() => onCopy({ ...form, title: form.title.trim() })} />
+              </span>
             </div>
           </section>
 
@@ -927,6 +930,7 @@ function TaskModal({ task, today, onSave, onDelete, onCopy, onClose }) {
               </button>
             </div>
           )}
+        </div>
         </div>
       </form>
     </div>

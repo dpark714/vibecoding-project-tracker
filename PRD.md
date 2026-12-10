@@ -59,7 +59,7 @@ Task = {
 
   // Added in later milestones:
   context: string,               // M9 context — curated briefing for the next AI teammate (or future you)
-  contextTool: string | null,    // M9 context — 'Claude' | 'ChatGPT' | 'Cursor' | 'Lovable' | 'Replit' | 'Other'
+  contextTool: string | null,    // M9 context — 'Claude' | 'Antigravity' | 'ChatGPT' | 'Cursor' | 'Lovable' | 'Replit' | 'Other'
   contextUpdatedAt: string|null, // M9 context — ISO timestamp set automatically on save
 }
 
