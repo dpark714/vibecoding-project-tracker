@@ -286,6 +286,19 @@ const SEED_TASKS = [
     createdDate: offsetISO(-2),
     completedAt: offsetTimeISO(-1, 16, 20),
     completedBy: 'Dahyeon',
+    context: `## Background
+- M4 kanban-columns: four columns from STAGES, with mock tasks so the board is never empty.
+
+## Constraints
+- Column order and labels come from STAGES only; no hard-coded names.
+
+## Tried so far
+- CSS grid with one column per stage; scrolls sideways on narrow screens.
+
+## Pick up
+- Done. Reopen only if a stage is added.`,
+    contextTool: 'Claude',
+    contextUpdatedAt: offsetTimeISO(-1, 16, 15),
   },
   {
     id: 't2',
@@ -319,6 +332,20 @@ const SEED_TASKS = [
     assignee: 'Antigravity',
     dueDate: offsetISO(-1), // past due → overdue
     createdDate: offsetISO(-3),
+    context: `## Background
+- The app rendered a blank page on first load.
+
+## Constraints
+- Keep TEAM as the single list of names used by the board and the hand-off menu.
+
+## Tried so far
+- Console showed "ReferenceError: Dahyeon is not defined"; the names were unquoted.
+- Quoted every TEAM entry; the board renders again.
+
+## Pick up
+- Review the fix and check a fresh browser with empty localStorage.`,
+    contextTool: 'Antigravity',
+    contextUpdatedAt: offsetTimeISO(-1, 11, 40),
   },
   {
     id: 't4',
@@ -329,6 +356,17 @@ const SEED_TASKS = [
     assignee: 'Dahyeon',
     dueDate: offsetISO(5), // > 2 days out → safe
     createdDate: offsetISO(0),
+    context: `## Background
+- M6 type-colors: feature and bug cards need to be told apart at a glance.
+
+## Constraints
+- Use the DESIGN.md §2 colors (feature #0091FF, bug #E5484D) everywhere a type shows.
+
+## Tried so far
+- 
+
+## Pick up
+- Start with the card's left stripe and corner icon, then the modal.`,
   },
   {
     id: 't5',
@@ -341,6 +379,19 @@ const SEED_TASKS = [
     createdDate: offsetISO(-1),
     completedAt: offsetTimeISO(0, 1, 30), // a 1:30 am finish → Night Owl
     completedBy: 'Claude',
+    context: `## Background
+- On Done cards the long "Done · was due" chip pushed the next button onto a broken second line.
+
+## Constraints
+- Keep the chip text; don't truncate the date.
+
+## Tried so far
+- whitespace-nowrap on the chip and flex-wrap on the row.
+
+## Pick up
+- Done. Check again if the card footer gets another button.`,
+    contextTool: 'Claude',
+    contextUpdatedAt: offsetTimeISO(0, 1, 25),
   },
 ];
 
@@ -600,14 +651,19 @@ function TaskModal({ task, today, onSave, onDelete, onCopy, onClose }) {
   const isEdit = Boolean(task?.id);
   const [form, setForm] = useState(() =>
     isEdit
-      ? { context: '', contextTool: null, contextUpdatedAt: null, ...task }
+      ? {
+          contextTool: null,
+          contextUpdatedAt: null,
+          ...task,
+          context: task.context?.trim() ? task.context : CONTEXT_TEMPLATE,
+        }
       : { ...blankTask(), ...task },
   );
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const now = useNow();
 
   // The context text the modal opened with — used to detect edits.
-  const originalContext = isEdit ? task.context ?? '' : CONTEXT_TEMPLATE;
+  const originalContext = isEdit && task.context?.trim() ? task.context : CONTEXT_TEMPLATE;
   const contextEdited = form.context !== originalContext;
 
   // Close on Esc.
