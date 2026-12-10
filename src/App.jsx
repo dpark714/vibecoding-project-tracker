@@ -106,6 +106,13 @@ export function useLocalStorage(key, initialValue) {
 }
 
 // Seed data shown on first load (before anything is saved to localStorage).
+// Seed due dates are relative to today so every due state (M8) shows on a fresh board.
+const offsetISO = (days) => {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toLocaleDateString('en-CA');
+};
+
 const SEED_TASKS = [
   {
     id: 't1',
@@ -114,8 +121,8 @@ const SEED_TASKS = [
     type: 'feature',
     status: 'done',
     assignee: 'Dahyeon',
-    dueDate: '2026-12-09',
-    createdDate: '2026-12-08',
+    dueDate: offsetISO(-1), // done → neutral, even though it's past due
+    createdDate: offsetISO(-2),
   },
   {
     id: 't2',
@@ -124,8 +131,8 @@ const SEED_TASKS = [
     type: 'feature',
     status: 'in-progress',
     assignee: 'Claude',
-    dueDate: '2026-12-12',
-    createdDate: '2026-12-09',
+    dueDate: offsetISO(0), // due today → warning
+    createdDate: offsetISO(-1),
   },
   {
     id: 't3',
@@ -134,8 +141,8 @@ const SEED_TASKS = [
     type: 'bug',
     status: 'review',
     assignee: 'Antigravity',
-    dueDate: '2026-12-11',
-    createdDate: '2026-12-10',
+    dueDate: offsetISO(-1), // past due → overdue
+    createdDate: offsetISO(-3),
   },
   {
     id: 't4',
@@ -144,13 +151,103 @@ const SEED_TASKS = [
     type: 'feature',
     status: 'todo',
     assignee: 'Dahyeon',
-    dueDate: '2026-12-15',
-    createdDate: '2026-12-10',
+    dueDate: offsetISO(5), // > 2 days out → safe
+    createdDate: offsetISO(0),
   },
 ];
 
 // Today's date as 'YYYY-MM-DD' in the user's local timezone.
 const todayISO = () => new Date().toLocaleDateString('en-CA');
+
+/*
+ * M8 due-tint — derived purely from status + dueDate (no stored field).
+ * A due date has no time, so a task counts as due at the end of that day:
+ *   done                      → neutral (always wins, even if it was overdue)
+ *   due date before today     → overdue  (alarm)
+ *   due today (< 24 h left)   → warning
+ *   due tomorrow or later     → safe     (calm)
+ *   no due date               → null     (no tint)
+ */
+const parseISODate = (iso) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d);
+};
+
+const daysUntil = (dueISO, today) =>
+  Math.round((parseISODate(dueISO) - parseISODate(today)) / 86_400_000);
+
+const shortDate = (iso) =>
+  parseISODate(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+
+export const DUE_STYLES = {
+  safe: {
+    card: 'border-zinc-200 bg-surface-card',
+    chip: 'bg-due-safe/10 text-green-800',
+    dot: 'bg-due-safe',
+  },
+  warning: {
+    card: 'border-due-warning bg-amber-50',
+    chip: 'bg-due-warning/20 text-amber-800',
+    dot: 'bg-due-warning',
+  },
+  overdue: {
+    card: 'border-due-overdue bg-red-50',
+    chip: 'bg-due-overdue text-white',
+    dot: 'bg-white',
+  },
+  neutral: {
+    card: 'border-zinc-200 bg-surface-card opacity-70',
+    chip: 'bg-zinc-100 text-zinc-500',
+    dot: 'bg-due-neutral',
+  },
+};
+
+/** Returns { state, label } for a task, or null when there's nothing to show. */
+function dueInfo({ status, dueDate }, today) {
+  if (status === 'done') {
+    return { state: 'neutral', label: dueDate ? `Done · was due ${shortDate(dueDate)}` : 'Done' };
+  }
+  if (!dueDate) return null;
+  const days = daysUntil(dueDate, today);
+  if (days < 0) return { state: 'overdue', label: `Overdue · ${-days}d` };
+  if (days === 0) return { state: 'warning', label: 'Due today' };
+  if (days === 1) return { state: 'safe', label: 'Due tomorrow' };
+  return { state: 'safe', label: `Due ${shortDate(dueDate)} · ${days}d` };
+}
+
+/** Small colored chip describing a task's due state. */
+function DueChip({ info }) {
+  if (!info) return null;
+  const s = DUE_STYLES[info.state];
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${s.chip}`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} aria-hidden="true" />
+      {info.label}
+    </span>
+  );
+}
+
+/**
+ * Today's date that refreshes on its own: checked every minute and whenever the
+ * tab regains focus, so tints flip at midnight without the user doing anything.
+ */
+function useToday() {
+  const [today, setToday] = useState(todayISO);
+  useEffect(() => {
+    const tick = () => setToday(todayISO()); // same string → React skips the re-render
+    const id = setInterval(tick, 60_000);
+    document.addEventListener('visibilitychange', tick);
+    window.addEventListener('focus', tick);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', tick);
+      window.removeEventListener('focus', tick);
+    };
+  }, []);
+  return today;
+}
 
 // ISO timestamp → 'YYYY-MM-DD HH:mm' in the user's local timezone.
 const formatTimestamp = (iso) => {
@@ -263,7 +360,7 @@ const labelClass = 'block text-xs font-medium text-ink-muted';
 /**
  * Create / edit modal. `task` is null for create, or an existing Task for edit.
  */
-function TaskModal({ task, onSave, onDelete, onClose }) {
+function TaskModal({ task, today, onSave, onDelete, onClose }) {
   const isEdit = Boolean(task?.id);
   const [form, setForm] = useState(() => ({ ...blankTask(), ...task }));
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -390,6 +487,13 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
             </label>
           </div>
 
+          {/* Live preview of the due tint, from the form's current status + due date. */}
+          {dueInfo(form, today) && (
+            <div>
+              <DueChip info={dueInfo(form, today)} />
+            </div>
+          )}
+
           {isEdit && (
             <div className="space-y-0.5 text-xs text-ink-muted">
               <p>Created {form.createdDate}</p>
@@ -454,8 +558,10 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
   );
 }
 
-function TaskCard({ task, onOpen, onHandOff, highlighted }) {
+function TaskCard({ task, today, onOpen, onHandOff, highlighted }) {
   const [dragging, setDragging] = useState(false);
+  const due = dueInfo(task, today);
+  const dueCard = due ? DUE_STYLES[due.state].card : 'border-zinc-200 bg-surface-card';
 
   return (
     <article
@@ -466,7 +572,7 @@ function TaskCard({ task, onOpen, onHandOff, highlighted }) {
         setDragging(true);
       }}
       onDragEnd={() => setDragging(false)}
-      className={`cursor-grab rounded-lg border border-l-4 border-zinc-200 ${typeStyle(task.type).stripe} bg-surface-card transition active:cursor-grabbing ${
+      className={`cursor-grab rounded-lg border border-l-4 ${dueCard} ${typeStyle(task.type).stripe} transition active:cursor-grabbing ${
         dragging ? 'rotate-2 opacity-60 shadow-md' : 'hover:shadow-sm'
       } ${highlighted ? 'ring-2 ring-brand-primary ring-offset-1' : ''}`}
     >
@@ -479,6 +585,12 @@ function TaskCard({ task, onOpen, onHandOff, highlighted }) {
         <h3 className="text-sm font-medium text-ink-primary">{task.title}</h3>
         <TypeBadge type={task.type} />
       </button>
+
+      {due && (
+        <div className="px-3 pb-2">
+          <DueChip info={due} />
+        </div>
+      )}
 
       {/* Owner + hand-off. */}
       <div className="flex items-center justify-between gap-2 px-3 pb-3">
@@ -567,7 +679,7 @@ function Toast({ toast }) {
   );
 }
 
-function Column({ stage, tasks, onOpen, onDropTask, onHandOff, highlightedId }) {
+function Column({ stage, tasks, today, onOpen, onDropTask, onHandOff, highlightedId }) {
   const [isOver, setIsOver] = useState(false);
 
   return (
@@ -607,6 +719,7 @@ function Column({ stage, tasks, onOpen, onDropTask, onHandOff, highlightedId }) 
             <TaskCard
               key={task.id}
               task={task}
+              today={today}
               onOpen={onOpen}
               onHandOff={onHandOff}
               highlighted={task.id === highlightedId}
@@ -620,6 +733,7 @@ function Column({ stage, tasks, onOpen, onDropTask, onHandOff, highlightedId }) 
 
 export default function App() {
   const [tasks, setTasks] = useLocalStorage('vibetracker.tasks', SEED_TASKS);
+  const today = useToday();
 
   // null = modal closed; {} = creating; a Task = editing that task.
   const [editing, setEditing] = useState(null);
@@ -715,6 +829,7 @@ export default function App() {
             stage={stage}
             tasks={tasks.filter((t) => t.status === stage.id)}
             onOpen={setEditing}
+            today={today}
             onDropTask={moveTask}
             onHandOff={handOff}
             highlightedId={highlightedId}
@@ -726,6 +841,7 @@ export default function App() {
         <TaskModal
           key={editing.id ?? 'new'}
           task={editing}
+          today={today}
           onSave={saveTask}
           onDelete={deleteTask}
           onClose={closeModal}
