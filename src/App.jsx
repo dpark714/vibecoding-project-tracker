@@ -3127,6 +3127,29 @@ const ME_KEY = 'grabit.me';
 
 export default function App() {
   const [tasks, setTasks] = useLocalStorage('vibetracker.tasks', SEED_TASKS);
+
+  // Boards saved before the starter cards had briefings: fill in an empty context on a
+  // starter card (same id and title) from the seed. Anything someone wrote is kept.
+  useEffect(() => {
+    const seedById = Object.fromEntries(SEED_TASKS.map((t) => [t.id, t]));
+    const needsFill = (t) => {
+      const seed = seedById[t.id];
+      return seed?.context && seed.title === t.title && !t.context?.trim();
+    };
+    if (!tasks.some(needsFill)) return;
+    setTasks((prev) =>
+      prev.map((t) =>
+        needsFill(t)
+          ? {
+              ...t,
+              context: seedById[t.id].context,
+              contextTool: t.contextTool ?? seedById[t.id].contextTool ?? null,
+              contextUpdatedAt: t.contextUpdatedAt ?? seedById[t.id].contextUpdatedAt ?? null,
+            }
+          : t,
+      ),
+    );
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const today = useToday();
 
   // null = modal closed; {} = creating; a Task = editing that task.
