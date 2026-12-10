@@ -136,6 +136,87 @@ function blankTask() {
   };
 }
 
+/*
+ * M6 tag-style — the single source of truth for how a task type looks.
+ * Every place that renders a task reads from here, so colors and icons stay in sync.
+ * Class names are written out in full so Tailwind can find them at build time.
+ */
+const svgProps = {
+  xmlns: 'http://www.w3.org/2000/svg',
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 2,
+  strokeLinecap: 'round',
+  strokeLinejoin: 'round',
+  'aria-hidden': true,
+};
+
+// Lucide "sparkle"
+function FeatureIcon({ className }) {
+  return (
+    <svg {...svgProps} className={className}>
+      <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+    </svg>
+  );
+}
+
+// Lucide "bug"
+function BugIcon({ className }) {
+  return (
+    <svg {...svgProps} className={className}>
+      <path d="m8 2 1.88 1.88" />
+      <path d="M14.12 3.88 16 2" />
+      <path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1" />
+      <path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6" />
+      <path d="M12 20v-9" />
+      <path d="M6.53 9C4.6 8.8 3 7.1 3 5" />
+      <path d="M6 13H2" />
+      <path d="M3 21c0-2.1 1.7-3.9 3.8-4" />
+      <path d="M20.97 5c0 2.1-1.6 3.8-3.5 4" />
+      <path d="M22 13h-4" />
+      <path d="M17.2 17c2.1.1 3.8 1.9 3.8 4" />
+    </svg>
+  );
+}
+
+export const TYPE_STYLES = {
+  feature: {
+    label: 'Feature',
+    Icon: FeatureIcon,
+    stripe: 'border-l-feature',   // left accent stripe on cards
+    topStripe: 'border-t-feature', // top accent stripe on the modal
+    text: 'text-feature',
+    chip: 'bg-feature/10 text-feature',
+    active: 'border-feature bg-feature/10 text-feature',
+  },
+  bug: {
+    label: 'Bug',
+    Icon: BugIcon,
+    stripe: 'border-l-bug',
+    topStripe: 'border-t-bug',
+    text: 'text-bug',
+    chip: 'bg-bug/10 text-bug',
+    active: 'border-bug bg-bug/10 text-bug',
+  },
+};
+
+const typeStyle = (type) => TYPE_STYLES[type] ?? TYPE_STYLES.feature;
+
+/** Small colored icon badge for a task type. */
+function TypeBadge({ type, className = '' }) {
+  const { Icon, chip, label } = typeStyle(type);
+  return (
+    <span
+      title={label}
+      className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${chip} ${className}`}
+    >
+      <Icon className="h-3.5 w-3.5" />
+      <span className="sr-only">{label}</span>
+    </span>
+  );
+}
+
 const inputClass =
   'mt-1 w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm text-ink-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/30';
 const labelClass = 'block text-xs font-medium text-ink-muted';
@@ -175,11 +256,14 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="task-modal-title"
-        className="w-full max-w-md rounded-xl bg-white p-6 shadow-lg"
+        className={`w-full max-w-md rounded-xl border-t-4 ${typeStyle(form.type).topStripe} bg-white p-6 shadow-lg`}
       >
-        <h2 id="task-modal-title" className="mb-4 text-base font-semibold text-ink-primary">
-          {isEdit ? 'Edit task' : 'New task'}
-        </h2>
+        <div className="mb-4 flex items-center gap-2">
+          <TypeBadge type={form.type} />
+          <h2 id="task-modal-title" className="text-base font-semibold text-ink-primary">
+            {isEdit ? 'Edit task' : 'New task'}
+          </h2>
+        </div>
 
         <div className="space-y-3">
           <label className={labelClass}>
@@ -205,13 +289,27 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
           </label>
 
           <div className="grid grid-cols-2 gap-3">
-            <label className={labelClass}>
-              Type
-              <select value={form.type} onChange={set('type')} className={inputClass}>
-                <option value="feature">Feature</option>
-                <option value="bug">Bug</option>
-              </select>
-            </label>
+            <fieldset className={labelClass}>
+              <legend>Type</legend>
+              <div className="mt-1 grid grid-cols-2 gap-1">
+                {Object.entries(TYPE_STYLES).map(([value, s]) => {
+                  const selected = form.type === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setForm((f) => ({ ...f, type: value }))}
+                      className={`flex items-center justify-center gap-1.5 rounded-md border px-2 py-2 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-brand-primary/30 ${selected ? s.active : 'border-zinc-200 text-ink-muted hover:bg-zinc-50'
+                        }`}
+                    >
+                      <s.Icon className="h-3.5 w-3.5" />
+                      {s.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
 
             <label className={labelClass}>
               Status
@@ -312,9 +410,12 @@ function TaskCard({ task, onOpen }) {
     <button
       type="button"
       onClick={() => onOpen(task)}
-      className="w-full rounded-lg border border-zinc-200 bg-surface-card p-3 text-left transition-shadow hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-primary/40"
+      className={`w-full rounded-lg border border-l-4 border-zinc-200 ${typeStyle(task.type).stripe} bg-surface-card p-3 text-left transition-shadow hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-primary/40`}
     >
-      <h3 className="text-sm font-medium text-ink-primary">{task.title}</h3>
+      <div className="flex items-start justify-between gap-2">
+        <h3 className="text-sm font-medium text-ink-primary">{task.title}</h3>
+        <TypeBadge type={task.type} />
+      </div>
       <p className="mt-2 text-xs text-ink-muted">
         <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-ink-primary">
           @{task.assignee}

@@ -4,9 +4,9 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Tweak in M6 (tag-style) and M8 (due-tint)
-        feature: '#10B981', // emerald
-        bug: '#DC2626',     // crimson
+        // DESIGN.md §2 task type (M6 tag-style)
+        feature: '#0091FF', // type-feature
+        bug: '#E5484D',     // type-bug
         // DESIGN.md §2 brand palette
         brand: { primary: '#4A42DB', accent: '#0F766E' },
         surface: { page: '#F7F7F8', card: '#FFFFFF' },
