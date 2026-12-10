@@ -12,17 +12,16 @@
 
 One sentence that captures the feeling the tracker should leave you with.
 
-`<TODO>`
+Calm, focused and quietly fast — like a clean desk at 11pm where the only thing that stands out is the next task.
 
 Two or three references that capture the vibe (links to dribbble shots, screenshots of apps you admire, Pinterest boards — anything visual):
 
-- `<TODO>`
-- `<TODO>`
-- `<TODO>`
-
+- Linear([https://linear.app/](https://linear.app/)) — quiet greys, one confident accent color, dense but never cramped.
+- Things 3 ([https://culturedcode.com/things/](https://culturedcode.com/things/)) - generous whitespace, soft cards, friendly empty states.
+- Vercel dashboard ([https://vercel.com/dpark714s-projectscrisp](https://vercel.com/dpark714s-projects)) - typography, 1px borders instead of heavy shadows.
 Anti-references — what we are explicitly **not** trying to look like:
 
-- `<TODO>`
+- Jira / classic Trello: busy toolbars, saturated blue everywhere, heavy drop shadows, rainbow labels on every card.
 
 ## 2. Color palette
 
@@ -32,36 +31,36 @@ These are the colors the build milestones will reference. Once chosen, paste the
 
 | Token | Hex | Where it shows up |
 |---|---|---|
-| `brand-primary` | `<TODO>` | Header, "+" button, focus rings |
-| `brand-accent` | `<TODO>` | Highlights, hover states, links |
-| `surface-page` | `<TODO>` | Page background |
-| `surface-card` | `<TODO>` | Card background |
-| `text-primary` | `<TODO>` | Body text |
-| `text-muted` | `<TODO>` | Captions, dates, counts |
+| `brand-primary` | #4A42DB | Header, "+" button, focus rings |
+| `brand-accent` |	#0F766E | Highlights, hover states, links |
+| `surface-page` | #F7F7F8 | Page background |
+| `surface-card` | #FFFFFF| Card background |
+| `text-primary` | #18181B | Body text |
+| `text-muted` |#6B6B76 | Captions, dates, counts |
 
 ### Task type (M6 `tag-style`)
 
 | Token | Hex | When used |
 |---|---|---|
-| `type-feature` | `<TODO>` | Cards tagged `feature` (accent stripe + icon) |
-| `type-bug` | `<TODO>` | Cards tagged `bug` (accent stripe + icon) |
+| `type-feature` | #0091FF | Cards tagged `feature` (accent stripe + icon) |
+| `type-bug` | #E5484D | Cards tagged `bug` (accent stripe + icon) |
 
 ### Due-date states (M8 `due-tint`)
 
 | Token | Hex | When used |
 |---|---|---|
-| `due-safe` | `<TODO>` | More than 2 days out |
-| `due-warning` | `<TODO>` | Less than 24 hours |
-| `due-overdue` | `<TODO>` | Past due |
-| `due-neutral` | `<TODO>` | Done (overrides date) |
+| `due-safe` | 	#30A46C| More than 2 days out |
+| `due-warning` | 	#F5A524 | Less than 24 hours |
+| `due-overdue` | #CE2C31 | Past due |
+| `due-neutral` | 	#A1A1AA | Done (overrides date) |
 
 ## 3. Typography
 
 | Role | Font | Why |
 |---|---|---|
-| Heading | `<TODO>` | `<TODO one sentence>` |
-| Body | `<TODO>` | `<TODO one sentence>` |
-| Monospace (tags, badges, code) | `<TODO>` | `<TODO one sentence>` |
+| Heading | Geist (semibold) | (semibold)	Geometric and slightly tight, so headings feel modern without shouting. |
+| Body | Inter| Extremely readable at 12–14 px, which is where almost all board text lives. |
+| Monospace (tags, badges, code) | Geist Mono | 	Pairs with the heading font and makes tags and IDs feel like a developer tool. |
 
 Suggested sizes (override only if the design demands it):
 
@@ -75,11 +74,11 @@ Suggested sizes (override only if the design demands it):
 
 One short sentence per element. These set the tone for the build phase. The modal and the anchor board should both feel like they came from this doc, whichever AI teammate generated them.
 
-- **Cards:** `<TODO>` (e.g. "Light, almost weightless; the only weight is from a 1px border, no shadow except on hover.")
-- **Buttons:** `<TODO>` (e.g. "Solid fill, no gradient, generous padding, rounded-md.")
-- **Modal:** `<TODO>` (e.g. "Centered, max-width-md, slate-900 backdrop at 50% opacity.")
-- **Empty states:** `<TODO>` (e.g. "Dashed border, muted text, never sad.")
-- **Drag affordance (if used):** `<TODO>` (e.g. "None — we use a status dropdown.")
+- **Cards:** White on a light-grey page, 1px zinc-200 border, rounded-lg, no shadow except a soft shadow-sm on hover.
+- **Buttons:** Solid brand-primary fill with white text for the main action, ghost (text + hover background) for everything else; rounded-md, no gradients.
+- **Modal:** Centered, max-w-md, white with rounded-xl, zinc-900 backdrop at 40% opacity, closes on Esc and backdrop click.
+- **Empty states:** Dashed 1px border, muted text, one encouraging line — never sad, never an illustration.
+- **Drag affordance (if used):** Cards drag between columns; the dragged card lifts with shadow-md and slight tilt, and the target column gets a brand-primary 2px dashed outline. A status dropdown in the modal is the keyboard-accessible fallback.
 
 ## 5. Voice / microcopy
 
@@ -87,18 +86,18 @@ Three lines of microcopy that capture the tone of the product. Keep it short —
 
 | Where | Text |
 |---|---|
-| "+" button label | `<TODO>` (e.g. "+ Task" or "Add task" or "New") |
-| Empty column placeholder | `<TODO>` (e.g. "Nothing here yet — keep going.") |
-| Toast after "Copy as Prompt Context" | `<TODO>` (e.g. "Copied. Now paste it into the AI.") |
-| Confirm-delete message | `<TODO>` (e.g. "Delete this task? You can't undo.") |
-| Handoff toast (M7 `task-owner`) | `<TODO>` (e.g. "Handed off to {name}. They've got it.") |
+| "+" button label |+ Task  |
+| Empty column placeholder | Nothing here yet — drop a card in. |
+| Toast after "Copy as Prompt Context" | Copied. Paste it into your AI teammate. |
+| Confirm-delete message |	Delete this task? This can't be undone. |
+| Handoff toast (M7 `task-owner`) | Handed off to {name}. They've got it. |
 
 ## 6. Logo / wordmark
 
 The tracker probably doesn't need a logo, but it does need a name and a wordmark style.
 
-- **Product name:** `<TODO>` (match PRD §11 project identity)
-- **Wordmark style:** `<TODO>` (e.g. "Just the name in the heading font, brand-primary color, no icon.")
+- **Product name:** grabIT (match PRD §11 project identity)
+- **Wordmark style:** Just the name in Geist semibold, text-primary, with a small brand-accent dot after it ("grabIT"). No icon.
 
 ## 7. Out of scope (this hackathon)
 
