@@ -911,6 +911,172 @@ function DrivingStrip({ tasks, onOpen }) {
   );
 }
 
+/*
+ * M11 project-deliverables — the Anchor Board.
+ * Four pinned slots (PRD §5 `Anchor`), each holding one URL, saved to localStorage.
+ */
+export const DEFAULT_ANCHORS = [
+  { id: 'presentation', label: 'Presentation', url: null },
+  { id: 'demo', label: 'Demo', url: null },
+  { id: 'report', label: 'Report', url: null },
+  { id: 'documentation', label: 'Documentation', url: null },
+];
+
+/**
+ * Accepts "example.com/x" or "https://example.com/x"; returns a normalized
+ * http(s) URL, '' for empty input, or null if it isn't a usable link.
+ */
+function normalizeUrl(raw) {
+  const value = raw.trim();
+  if (!value) return '';
+  const withScheme = /^[a-z][a-z\d+.-]*:/i.test(value) ? value : `https://${value}`;
+  try {
+    const url = new URL(withScheme);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    if (!url.hostname.includes('.') && url.hostname !== 'localhost') return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+// Lucide "external-link"
+function ExternalLinkIcon({ className }) {
+  return (
+    <svg {...svgProps} className={className}>
+      <path d="M15 3h6v6" />
+      <path d="M10 14 21 3" />
+      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3" />
+    </svg>
+  );
+}
+
+function AnchorCard({ anchor, onSave }) {
+  const [draft, setDraft] = useState(anchor.url ?? '');
+  const [invalid, setInvalid] = useState(false);
+  const linked = Boolean(anchor.url);
+
+  // Keep the field in sync if the saved value changes elsewhere.
+  useEffect(() => setDraft(anchor.url ?? ''), [anchor.url]);
+
+  // Only the Save button stores the link; typing, Enter and clicking away don't.
+  const dirty = draft.trim() !== (anchor.url ?? '');
+
+  const save = () => {
+    const url = normalizeUrl(draft);
+    if (url === null) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    setDraft(url);
+    if ((url || null) !== anchor.url) onSave(anchor.id, url || null);
+  };
+
+  const inputId = `anchor-${anchor.id}`;
+
+  return (
+    <div
+      className={`rounded-lg border bg-surface-card p-3 transition-colors ${
+        linked ? 'border-brand-accent/40' : 'border-zinc-200'
+      }`}
+    >
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <label htmlFor={inputId} className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+          {/* Status dot: hollow = no link yet, filled = link saved. */}
+          <span
+            className={`h-2.5 w-2.5 shrink-0 rounded-full border-2 transition-colors ${
+              linked ? 'border-brand-accent bg-brand-accent' : 'border-zinc-300 bg-transparent'
+            }`}
+            aria-hidden="true"
+          />
+          {anchor.label}
+          <span className="sr-only">{linked ? '(link added)' : '(no link yet)'}</span>
+        </label>
+        {linked && (
+          <a
+            href={anchor.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-brand-accent hover:bg-zinc-100"
+          >
+            Open
+            <ExternalLinkIcon className="h-3 w-3" />
+          </a>
+        )}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <input
+          id={inputId}
+          type="url"
+          inputMode="url"
+          value={draft}
+          placeholder="Paste a link…"
+          aria-invalid={invalid}
+          aria-describedby={invalid ? `${inputId}-error` : dirty ? `${inputId}-hint` : undefined}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            if (invalid) setInvalid(false);
+          }}
+          onKeyDown={(e) => {
+            // Esc throws away unsaved typing and restores the saved link.
+            if (e.key === 'Escape') {
+              setDraft(anchor.url ?? '');
+              setInvalid(false);
+            }
+          }}
+          className={`min-w-0 flex-1 truncate rounded-md border bg-white px-2 py-1.5 text-xs text-ink-primary placeholder:text-ink-muted focus:outline-none focus:ring-2 ${
+            invalid
+              ? 'border-due-overdue focus:ring-due-overdue/30'
+              : 'border-zinc-200 focus:border-brand-primary focus:ring-brand-primary/30'
+          }`}
+        />
+        <button
+          type="button"
+          onClick={save}
+          disabled={!dirty}
+          className="shrink-0 rounded-md bg-brand-primary px-2.5 py-1.5 text-xs font-medium text-white hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-brand-primary/40 focus:ring-offset-1 disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-ink-muted disabled:hover:opacity-100"
+        >
+          Save
+        </button>
+      </div>
+      {invalid ? (
+        <p id={`${inputId}-error`} className="mt-1 text-[11px] text-due-overdue">
+          That doesn't look like a link — try https://…
+        </p>
+      ) : (
+        dirty && (
+          <p id={`${inputId}-hint`} className="mt-1 text-[11px] text-ink-muted">
+            {draft.trim() ? 'Not saved yet — click Save.' : 'Click Save to remove this link.'}
+          </p>
+        )
+      )}
+    </div>
+  );
+}
+
+function AnchorBoard({ anchors, onSave }) {
+  const done = anchors.filter((a) => a.url).length;
+  return (
+    <section
+      aria-label="Project deliverables"
+      className="sticky top-0 z-30 -mx-6 mb-6 border-b border-zinc-200 bg-surface-page/95 px-6 py-3 backdrop-blur"
+    >
+      <div className="mb-2 flex items-baseline justify-between">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-primary">Deliverables</h2>
+        <span className="text-xs text-ink-muted">
+          {done}/{anchors.length} linked
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {anchors.map((anchor) => (
+          <AnchorCard key={anchor.id} anchor={anchor} onSave={onSave} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
 /** Bottom toast with a 200 ms fade (DESIGN.md §7). */
 function Toast({ toast }) {
   return (
@@ -1053,8 +1219,16 @@ export default function App() {
     setEditing(null);
   };
 
-  // TODO M11 project-deliverables:
-  //   const [anchors, setAnchors] = useLocalStorage('vibetracker.anchors', [...]);
+  // M11 project-deliverables — always the four slots, in order, even if storage is stale.
+  const [storedAnchors, setAnchors] = useLocalStorage('vibetracker.anchors', DEFAULT_ANCHORS);
+  const anchors = DEFAULT_ANCHORS.map((d) => ({
+    ...d,
+    url: (Array.isArray(storedAnchors) && storedAnchors.find((a) => a.id === d.id)?.url) || null,
+  }));
+  const saveAnchor = (id, url) => {
+    setAnchors(anchors.map((a) => (a.id === id ? { ...a, url } : a)));
+    showToast(url ? 'Link saved.' : 'Link removed.');
+  };
 
   return (
     <div className="min-h-screen p-6">
@@ -1077,9 +1251,9 @@ export default function App() {
         </button>
       </header>
 
-      <DrivingStrip tasks={tasks} onOpen={setEditing} />
+      <AnchorBoard anchors={anchors} onSave={saveAnchor} />
 
-      {/* TODO M11 project-deliverables: render the Anchor Board (Presentation / Demo / Report / Documentation) above the board. */}
+      <DrivingStrip tasks={tasks} onOpen={setEditing} />
 
       <main className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {STAGES.map((stage) => (
