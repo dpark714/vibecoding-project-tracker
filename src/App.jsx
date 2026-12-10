@@ -234,7 +234,7 @@ function DueChip({ info }) {
   const s = DUE_STYLES[info.state];
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${s.chip}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${s.chip}`}
     >
       <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} aria-hidden="true" />
       {info.label}
@@ -412,7 +412,7 @@ const labelClass = 'block text-xs font-medium text-ink-muted';
 /**
  * Create / edit modal. `task` is null for create, or an existing Task for edit.
  */
-function TaskModal({ task, today, onSave, onDelete, onClose }) {
+function TaskModal({ task, today, onSave, onDelete, onCopy, onClose }) {
   const isEdit = Boolean(task?.id);
   const [form, setForm] = useState(() =>
     isEdit
@@ -611,6 +611,10 @@ function TaskModal({ task, today, onSave, onDelete, onClose }) {
                   Insert template
                 </button>
               )}
+              <CopyContextButton
+                onCopy={() => onCopy({ ...form, title: form.title.trim() })}
+                className={form.context.trim() ? 'ml-auto' : ''}
+              />
             </div>
           </section>
 
@@ -678,7 +682,131 @@ function TaskModal({ task, today, onSave, onDelete, onClose }) {
   );
 }
 
-function TaskCard({ task, today, onOpen, onHandOff, highlighted }) {
+/*
+ * M10 copy-prompt — turn a task into a Markdown briefing for any AI chat.
+ * Empty template bullets ("- ") and headings with nothing under them are dropped,
+ * and the Context's own headings are nested one level under "## Context".
+ */
+function cleanContext(md) {
+  const lines = (md ?? '')
+    .split('\n')
+    .filter((line) => !/^\s*[-*]\s*$/.test(line)) // empty bullets from the template
+    .map((line) => (/^#{1,5}\s/.test(line) ? `#${line}` : line)); // demote headings
+
+  // Drop headings that have no content before the next heading (or the end).
+  const kept = lines.filter((line, i) => {
+    if (!/^#{1,6}\s/.test(line)) return true;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (/^#{1,6}\s/.test(lines[j])) return false;
+      if (lines[j].trim()) return true;
+    }
+    return false;
+  });
+
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+export function taskToMarkdown(task, today) {
+  const stage = STAGES.find((s) => s.id === task.status)?.label ?? task.status;
+  const due = task.dueDate
+    ? `${task.dueDate}${task.status === 'done' ? '' : ` (${dueInfo(task, today)?.label.toLowerCase()})`}`
+    : 'none';
+  const context = cleanContext(task.context);
+
+  const lines = [
+    `# Task: ${task.title || 'Untitled task'}`,
+    '',
+    `- **Type:** ${typeStyle(task.type).label}`,
+    `- **Status:** ${stage}`,
+    `- **Owner:** ${task.assignee}`,
+    `- **Due:** ${due}`,
+  ];
+  if (task.contextUpdatedAt || task.contextTool) {
+    const when = task.contextUpdatedAt ? formatTimestamp(task.contextUpdatedAt) : '';
+    const where = task.contextTool ? `in ${task.contextTool}` : '';
+    lines.push(`- **Context last updated:** ${[when, where].filter(Boolean).join(' ')}`);
+  }
+  lines.push(
+    '',
+    '## Description',
+    '',
+    task.description?.trim() || '_No description yet._',
+    '',
+    '## Context',
+    '',
+    context || '_No context yet._',
+    '',
+    '---',
+    '',
+    "You're picking up this task. Use the context above, then continue from where it left off.",
+  );
+  return lines.join('\n');
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Fallback for browsers/contexts without the async Clipboard API.
+    const el = document.createElement('textarea');
+    el.value = text;
+    el.setAttribute('readonly', '');
+    el.style.position = 'fixed';
+    el.style.opacity = '0';
+    document.body.appendChild(el);
+    el.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(el);
+    return ok;
+  }
+}
+
+// Lucide "copy" and "check"
+function CopyIcon({ className }) {
+  return (
+    <svg {...svgProps} className={className}>
+      <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+      <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+    </svg>
+  );
+}
+
+function CheckIcon({ className }) {
+  return (
+    <svg {...svgProps} className={className}>
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  );
+}
+
+/** "Copy Context" button; flips to "Copied" briefly after a successful copy. */
+function CopyContextButton({ onCopy, className = '' }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef();
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        if (await onCopy()) {
+          setCopied(true);
+          clearTimeout(timer.current);
+          timer.current = setTimeout(() => setCopied(false), 1500);
+        }
+      }}
+      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-brand-primary/30 ${
+        copied ? 'text-due-safe' : 'text-ink-muted hover:bg-zinc-100 hover:text-brand-accent'
+      } ${className}`}
+    >
+      {copied ? <CheckIcon className="h-3.5 w-3.5" /> : <CopyIcon className="h-3.5 w-3.5" />}
+      {copied ? 'Copied' : 'Copy Context'}
+    </button>
+  );
+}
+
+function TaskCard({ task, today, onOpen, onHandOff, onCopy, highlighted }) {
   const [dragging, setDragging] = useState(false);
   const due = dueInfo(task, today);
   const dueCard = due ? DUE_STYLES[due.state].card : 'border-zinc-200 bg-surface-card';
@@ -706,11 +834,10 @@ function TaskCard({ task, today, onOpen, onHandOff, highlighted }) {
         <TypeBadge type={task.type} />
       </button>
 
-      {due && (
-        <div className="px-3 pb-2">
-          <DueChip info={due} />
-        </div>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pb-2">
+        <DueChip info={due} />
+        <CopyContextButton onCopy={() => onCopy(task)} className="-mr-1.5 ml-auto" />
+      </div>
 
       {/* Owner + hand-off. */}
       <div className="flex items-center justify-between gap-2 px-3 pb-3">
@@ -799,7 +926,7 @@ function Toast({ toast }) {
   );
 }
 
-function Column({ stage, tasks, today, onOpen, onDropTask, onHandOff, highlightedId }) {
+function Column({ stage, tasks, today, onOpen, onDropTask, onHandOff, onCopy, highlightedId }) {
   const [isOver, setIsOver] = useState(false);
 
   return (
@@ -842,6 +969,7 @@ function Column({ stage, tasks, today, onOpen, onDropTask, onHandOff, highlighte
               today={today}
               onOpen={onOpen}
               onHandOff={onHandOff}
+              onCopy={onCopy}
               highlighted={task.id === highlightedId}
             />
           ))
@@ -876,13 +1004,24 @@ export default function App() {
   const [highlightedId, setHighlightedId] = useState(null);
   const timers = useRef({});
 
-  const acknowledgeHandOff = (id, name) => {
+  const showToast = (text) => {
     clearTimeout(timers.current.toast);
-    clearTimeout(timers.current.highlight);
-    setToast({ text: `Handed off to ${name}. They've got it.`, visible: true });
-    setHighlightedId(id);
+    setToast({ text, visible: true });
     timers.current.toast = setTimeout(() => setToast((t) => ({ ...t, visible: false })), 2500);
+  };
+
+  const acknowledgeHandOff = (id, name) => {
+    clearTimeout(timers.current.highlight);
+    showToast(`Handed off to ${name}. They've got it.`);
+    setHighlightedId(id);
     timers.current.highlight = setTimeout(() => setHighlightedId(null), 1500);
+  };
+
+  // M10 — copy a task (or the modal's unsaved form) as a Markdown briefing.
+  const copyContext = async (task) => {
+    const ok = await copyText(taskToMarkdown(task, today));
+    showToast(ok ? 'Copied. Paste it into your AI teammate.' : "Couldn't copy — check clipboard permissions.");
+    return ok;
   };
 
   useEffect(() => () => Object.values(timers.current).forEach(clearTimeout), []);
@@ -952,6 +1091,7 @@ export default function App() {
             today={today}
             onDropTask={moveTask}
             onHandOff={handOff}
+            onCopy={copyContext}
             highlightedId={highlightedId}
           />
         ))}
@@ -964,6 +1104,7 @@ export default function App() {
           today={today}
           onSave={saveTask}
           onDelete={deleteTask}
+          onCopy={copyContext}
           onClose={closeModal}
         />
       )}
