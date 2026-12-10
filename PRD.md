@@ -40,7 +40,7 @@ Each task carries the prompt context that produced it, so you (or whichever AI t
 
 ## 5. Data model
 
-Locked. Do not change it; the later milestones build on it.
+The later milestones build on this model. New fields may be added, but record each one here (with the milestone or reason that added it) before using it in code, and don't rename or remove existing fields.
 
 ```js
 // A single vibecoding task.
@@ -53,6 +53,7 @@ Task = {
   assignee: string,              // you or one of your AI teammates from §8
   dueDate: string | null,        // ISO date 'YYYY-MM-DD'
   createdDate: string,           // ISO date 'YYYY-MM-DD'
+  updatedAt?: string,            // drag-and-drop — ISO timestamp set when the task moves to another stage
 
   // Added in later milestones:
   context: string,               // M9 context — curated briefing for the next AI teammate (or future you)

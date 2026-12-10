@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 /**
  * Vibecoding Project Tracker — starter scaffold.
@@ -31,6 +31,7 @@ import { useState, useEffect, useCallback } from 'react';
  * @property {string} assignee
  * @property {string|null} dueDate     ISO 'YYYY-MM-DD'
  * @property {string} createdDate      ISO 'YYYY-MM-DD'
+ * @property {string} [updatedAt]      ISO timestamp, set when the task moves to another stage
  */
 
 // The four columns of the board, in render order.
@@ -45,6 +46,37 @@ export const STAGES = [
 // Replace these placeholders with your name and your AI teammates from PRD §8 before M4.
 // They become the only valid values for `Task.assignee`.
 export const TEAM = ['Dahyeon', 'Claude', 'Antigravity'];
+
+// M7 task-owner — one avatar color per teammate (full class names so Tailwind keeps them).
+const TEAM_COLORS = {
+  Dahyeon: 'bg-brand-primary text-white',
+  Claude: 'bg-orange-500 text-white',
+  Antigravity: 'bg-brand-accent text-white',
+};
+
+const initials = (name) =>
+  name
+    .split(/\s+/)
+    .map((part) => part[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+/** Round initials avatar for a teammate. */
+function Avatar({ name, size = 'md' }) {
+  const sizes = { sm: 'h-6 w-6 text-[10px]', md: 'h-7 w-7 text-xs', lg: 'h-9 w-9 text-sm' };
+  return (
+    <span
+      title={name}
+      aria-hidden="true"
+      className={`inline-flex shrink-0 items-center justify-center rounded-full font-semibold ${sizes[size]} ${
+        TEAM_COLORS[name] ?? 'bg-zinc-500 text-white'
+      }`}
+    >
+      {initials(name)}
+    </span>
+  );
+}
 
 /**
  * A tiny localStorage hook — survives reloads, no library needed.
@@ -119,6 +151,13 @@ const SEED_TASKS = [
 
 // Today's date as 'YYYY-MM-DD' in the user's local timezone.
 const todayISO = () => new Date().toLocaleDateString('en-CA');
+
+// ISO timestamp → 'YYYY-MM-DD HH:mm' in the user's local timezone.
+const formatTimestamp = (iso) => {
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return `${d.toLocaleDateString('en-CA')} ${time}`;
+};
 
 const newId = () =>
   typeof crypto !== 'undefined' && crypto.randomUUID
@@ -323,14 +362,21 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
             </label>
 
             <label className={labelClass}>
-              Assignee
-              <select value={form.assignee} onChange={set('assignee')} className={inputClass}>
-                {TEAM.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+              {isEdit ? 'Assignee · hand off to…' : 'Assignee'}
+              <span className="mt-1 flex items-center gap-2">
+                <Avatar name={form.assignee} />
+                <select
+                  value={form.assignee}
+                  onChange={set('assignee')}
+                  className={inputClass.replace('mt-1 ', '')}
+                >
+                  {TEAM.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </span>
             </label>
 
             <label className={labelClass}>
@@ -345,7 +391,10 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
           </div>
 
           {isEdit && (
-            <p className="text-xs text-ink-muted">Created {form.createdDate}</p>
+            <div className="space-y-0.5 text-xs text-ink-muted">
+              <p>Created {form.createdDate}</p>
+              {form.updatedAt && <p>Updated {formatTimestamp(form.updatedAt)}</p>}
+            </div>
           )}
         </div>
 
@@ -405,29 +454,143 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
   );
 }
 
-function TaskCard({ task, onOpen }) {
+function TaskCard({ task, onOpen, onHandOff, highlighted }) {
+  const [dragging, setDragging] = useState(false);
+
   return (
-    <button
-      type="button"
-      onClick={() => onOpen(task)}
-      className={`w-full rounded-lg border border-l-4 border-zinc-200 ${typeStyle(task.type).stripe} bg-surface-card p-3 text-left transition-shadow hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-primary/40`}
+    <article
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData('text/plain', task.id);
+        e.dataTransfer.effectAllowed = 'move';
+        setDragging(true);
+      }}
+      onDragEnd={() => setDragging(false)}
+      className={`cursor-grab rounded-lg border border-l-4 border-zinc-200 ${typeStyle(task.type).stripe} bg-surface-card transition active:cursor-grabbing ${
+        dragging ? 'rotate-2 opacity-60 shadow-md' : 'hover:shadow-sm'
+      } ${highlighted ? 'ring-2 ring-brand-primary ring-offset-1' : ''}`}
     >
-      <div className="flex items-start justify-between gap-2">
+      {/* Top area opens the edit modal. */}
+      <button
+        type="button"
+        onClick={() => onOpen(task)}
+        className="flex w-full items-start justify-between gap-2 rounded-t-lg p-3 pb-2 text-left focus:outline-none focus:ring-2 focus:ring-inset focus:ring-brand-primary/40"
+      >
         <h3 className="text-sm font-medium text-ink-primary">{task.title}</h3>
         <TypeBadge type={task.type} />
-      </div>
-      <p className="mt-2 text-xs text-ink-muted">
-        <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-ink-primary">
-          @{task.assignee}
+      </button>
+
+      {/* Owner + hand-off. */}
+      <div className="flex items-center justify-between gap-2 px-3 pb-3">
+        <span className="flex shrink-0 items-center gap-2">
+          <Avatar name={task.assignee} />
+          <span className="text-xs font-medium text-ink-primary">{task.assignee}</span>
         </span>
-      </p>
-    </button>
+        <select
+          aria-label={`Hand off "${task.title}" to another teammate`}
+          value=""
+          onChange={(e) => e.target.value && onHandOff(task.id, e.target.value)}
+          className="min-w-0 max-w-[7.5rem] cursor-pointer truncate rounded-md border border-transparent bg-transparent py-1 pl-1 pr-0 text-xs text-ink-muted hover:border-zinc-200 hover:bg-zinc-50 focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/30"
+        >
+          <option value="">Hand off to…</option>
+          {TEAM.filter((name) => name !== task.assignee).map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </div>
+    </article>
   );
 }
 
-function Column({ stage, tasks, onOpen }) {
+/**
+ * M7 optional strip — what each teammate is currently driving
+ * (their In Progress tasks, plus a count of everything still open).
+ */
+function DrivingStrip({ tasks, onOpen }) {
   return (
-    <section className="flex min-h-[16rem] flex-col rounded-lg bg-zinc-100/70 p-3">
+    <section aria-label="Who's driving what" className="mb-6 grid grid-cols-1 gap-3 md:grid-cols-3">
+      {TEAM.map((name) => {
+        const mine = tasks.filter((t) => t.assignee === name);
+        const driving = mine.filter((t) => t.status === 'in-progress');
+        const open = mine.filter((t) => t.status !== 'done').length;
+        return (
+          <div
+            key={name}
+            className="flex items-start gap-3 rounded-lg border border-zinc-200 bg-surface-card p-3"
+          >
+            <Avatar name={name} size="lg" />
+            <div className="min-w-0 flex-1">
+              <p className="flex items-baseline justify-between gap-2">
+                <span className="text-sm font-semibold text-ink-primary">{name}</span>
+                <span className="text-xs text-ink-muted">{open} open</span>
+              </p>
+              {driving.length === 0 ? (
+                <p className="mt-0.5 text-xs text-ink-muted">Not driving anything right now.</p>
+              ) : (
+                <ul className="mt-0.5 space-y-0.5">
+                  {driving.map((t) => (
+                    <li key={t.id}>
+                      <button
+                        type="button"
+                        onClick={() => onOpen(t)}
+                        className="flex w-full items-center gap-1.5 truncate text-left text-xs text-ink-primary hover:text-brand-accent"
+                      >
+                        <span className={typeStyle(t.type).text}>●</span>
+                        <span className="truncate">{t.title}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+/** Bottom toast with a 200 ms fade (DESIGN.md §7). */
+function Toast({ toast }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-md bg-ink-primary px-4 py-2 text-sm text-white shadow-lg transition-opacity duration-200 ${
+        toast.visible ? 'opacity-100' : 'opacity-0'
+      }`}
+    >
+      {toast.text}
+    </div>
+  );
+}
+
+function Column({ stage, tasks, onOpen, onDropTask, onHandOff, highlightedId }) {
+  const [isOver, setIsOver] = useState(false);
+
+  return (
+    <section
+      onDragOver={(e) => {
+        e.preventDefault(); // required so the column accepts drops
+        e.dataTransfer.dropEffect = 'move';
+        if (!isOver) setIsOver(true);
+      }}
+      onDragLeave={(e) => {
+        // Ignore leave events fired when moving between the column's own children.
+        if (!e.currentTarget.contains(e.relatedTarget)) setIsOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsOver(false);
+        const id = e.dataTransfer.getData('text/plain');
+        if (id) onDropTask(id, stage.id);
+      }}
+      className={`flex min-h-[16rem] flex-col rounded-lg bg-zinc-100/70 p-3 outline-offset-2 ${
+        isOver ? 'outline-dashed outline-2 outline-brand-primary' : ''
+      }`}
+    >
       <header className="mb-3 flex items-center justify-between">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-primary">
           {stage.label}
@@ -440,7 +603,15 @@ function Column({ stage, tasks, onOpen }) {
             Nothing here yet — drop a card in.
           </p>
         ) : (
-          tasks.map((task) => <TaskCard key={task.id} task={task} onOpen={onOpen} />)
+          tasks.map((task) => (
+            <TaskCard
+              key={task.id}
+              task={task}
+              onOpen={onOpen}
+              onHandOff={onHandOff}
+              highlighted={task.id === highlightedId}
+            />
+          ))
         )}
       </div>
     </section>
@@ -454,9 +625,50 @@ export default function App() {
   const [editing, setEditing] = useState(null);
   const closeModal = useCallback(() => setEditing(null), []);
 
+  // Moving a task to a different stage (drag-and-drop or the modal's status
+  // dropdown) stamps `updatedAt` with the current time.
+  const moveTask = (id, status) => {
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === id && t.status !== status
+          ? { ...t, status, updatedAt: new Date().toISOString() }
+          : t,
+      ),
+    );
+  };
+
+  // M7 — reassignment is acknowledged with a toast + a brief ring on the card.
+  const [toast, setToast] = useState({ text: '', visible: false });
+  const [highlightedId, setHighlightedId] = useState(null);
+  const timers = useRef({});
+
+  const acknowledgeHandOff = (id, name) => {
+    clearTimeout(timers.current.toast);
+    clearTimeout(timers.current.highlight);
+    setToast({ text: `Handed off to ${name}. They've got it.`, visible: true });
+    setHighlightedId(id);
+    timers.current.toast = setTimeout(() => setToast((t) => ({ ...t, visible: false })), 2500);
+    timers.current.highlight = setTimeout(() => setHighlightedId(null), 1500);
+  };
+
+  useEffect(() => () => Object.values(timers.current).forEach(clearTimeout), []);
+
+  const handOff = (id, name) => {
+    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, assignee: name } : t)));
+    acknowledgeHandOff(id, name);
+  };
+
   const saveTask = (task) => {
     if (task.id) {
-      setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, ...task } : t)));
+      const before = tasks.find((t) => t.id === task.id);
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== task.id) return t;
+          const moved = t.status !== task.status;
+          return { ...t, ...task, ...(moved && { updatedAt: new Date().toISOString() }) };
+        }),
+      );
+      if (before && before.assignee !== task.assignee) acknowledgeHandOff(task.id, task.assignee);
     } else {
       setTasks((prev) => [...prev, { ...task, id: newId(), createdDate: todayISO() }]);
     }
@@ -492,6 +704,8 @@ export default function App() {
         </button>
       </header>
 
+      <DrivingStrip tasks={tasks} onOpen={setEditing} />
+
       {/* TODO M11 project-deliverables: render the Anchor Board (Presentation / Demo / Report / Documentation) above the board. */}
 
       <main className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -501,6 +715,9 @@ export default function App() {
             stage={stage}
             tasks={tasks.filter((t) => t.status === stage.id)}
             onOpen={setEditing}
+            onDropTask={moveTask}
+            onHandOff={handOff}
+            highlightedId={highlightedId}
           />
         ))}
       </main>
@@ -514,6 +731,8 @@ export default function App() {
           onClose={closeModal}
         />
       )}
+
+      <Toast toast={toast} />
     </div>
   );
 }
