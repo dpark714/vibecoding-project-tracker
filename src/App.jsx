@@ -90,46 +90,48 @@ function taskPoints(t, completion = completionOf(t)) {
   return { total: parts.reduce((n, p) => n + p.pts, 0), parts };
 }
 
+// Badges are personal milestones: reach the goal once and the badge is yours.
+// Everyone can earn every badge; nobody takes one away from someone else.
 const BADGES = [
   {
     id: 'bug-slayer',
     name: 'Bug Slayer',
-    rule: 'Most bugs closed',
-    value: (s) => s.bugs || null,
-    better: 'high',
-    fmt: (n) => `${n} bug${n === 1 ? '' : 's'} closed`,
+    rule: 'Close 2 bugs',
+    goal: 2,
+    count: (s) => s.bugs,
+    unit: 'bugs closed',
   },
   {
     id: 'speed-runner',
     name: 'Speed Runner',
-    rule: 'Fastest average time from created to done',
-    value: (s) => s.cycleAvg,
-    better: 'low',
-    fmt: (d) => (d < 1 ? `${Math.max(1, Math.round(d * 24))} h average` : `${d.toFixed(1)} days average`),
+    rule: 'Finish a task by the day after it was created',
+    goal: 1,
+    count: (s) => s.quickFinishes,
+    unit: 'quick finishes',
   },
   {
     id: 'deadline-hunter',
     name: 'Deadline Hunter',
-    rule: 'Most tasks finished on or before the due date',
-    value: (s) => s.onTime || null,
-    better: 'high',
-    fmt: (n) => `${n} on time`,
+    rule: 'Finish 2 tasks on or before the due date',
+    goal: 2,
+    count: (s) => s.onTime,
+    unit: 'on time',
   },
   {
     id: 'context-keeper',
     name: 'Context Keeper',
-    rule: 'Most tasks with a written briefing',
-    value: (s) => s.briefings || null,
-    better: 'high',
-    fmt: (n) => `${n} briefing${n === 1 ? '' : 's'}`,
+    rule: 'Write a briefing on 2 of your tasks',
+    goal: 2,
+    count: (s) => s.briefings,
+    unit: 'briefings',
   },
   {
     id: 'night-owl',
     name: 'Night Owl',
-    rule: 'Most tasks finished between 10 pm and 5 am',
-    value: (s) => s.lateFinishes || null,
-    better: 'high',
-    fmt: (n) => `${n} late finish${n === 1 ? '' : 'es'}`,
+    rule: 'Finish a task between 10 pm and 5 am',
+    goal: 1,
+    count: (s) => s.lateFinishes,
+    unit: 'late finishes',
   },
 ];
 
@@ -138,7 +140,7 @@ function computeLeaderboard(tasks) {
   const stats = Object.fromEntries(
     TEAM.map((name) => [
       name,
-      { name, taskPoints: 0, done: 0, bugs: 0, onTime: 0, briefings: 0, lateFinishes: 0, cycleDays: [], badges: [] },
+      { name, taskPoints: 0, done: 0, bugs: 0, onTime: 0, briefings: 0, lateFinishes: 0, quickFinishes: 0, badges: [] },
     ]),
   );
   const wins = [];
@@ -155,28 +157,17 @@ function computeLeaderboard(tasks) {
     if (pts.parts.some((p) => p.label === 'on time')) s.onTime += 1;
     const at = new Date(c.at);
     if (at.getHours() >= 22 || at.getHours() < 5) s.lateFinishes += 1;
-    s.cycleDays.push(Math.max(0, (at - parseISODate(t.createdDate)) / 86_400_000));
+    if (dayOfTimestamp(c.at) <= addDays(t.createdDate, 1)) s.quickFinishes += 1;
     wins.push({ task: t, ...c, points: pts.total });
   }
 
-  for (const s of Object.values(stats)) {
-    s.cycleAvg = s.cycleDays.length ? s.cycleDays.reduce((a, b) => a + b, 0) / s.cycleDays.length : null;
-  }
-
-  // Each badge goes to whoever leads that stat (ties share it).
+  // Who has reached each badge so far, and how close everyone else is.
   const holders = {};
   for (const b of BADGES) {
-    const values = Object.values(stats)
-      .map((s) => ({ name: s.name, v: b.value(s) }))
-      .filter((x) => x.v != null);
-    if (!values.length) {
-      holders[b.id] = { names: [], value: null };
-      continue;
-    }
-    const best = b.better === 'low' ? Math.min(...values.map((x) => x.v)) : Math.max(...values.map((x) => x.v));
-    const names = values.filter((x) => x.v === best).map((x) => x.name);
+    const people = Object.values(stats).map((s) => ({ name: s.name, count: b.count(s) }));
+    const names = people.filter((p) => p.count >= b.goal).map((p) => p.name);
     names.forEach((n) => stats[n].badges.push(b.id));
-    holders[b.id] = { names, value: best };
+    holders[b.id] = { names, people };
   }
 
   const ranking = Object.values(stats)
@@ -750,10 +741,9 @@ function TaskModal({ task, today, onSave, onDelete, onCopy, onClose }) {
                       type="button"
                       aria-pressed={selected}
                       onClick={() => setForm((f) => ({ ...f, type: value }))}
-                      className={`flex items-center justify-center gap-1.5 rounded-md border px-2 py-2 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-brand-primary/30 ${selected ? s.active : 'border-zinc-200 text-ink-muted hover:bg-zinc-50'
+                      className={`rounded-md border px-2 py-2 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-brand-primary/30 ${selected ? s.active : 'border-zinc-200 text-ink-muted hover:bg-zinc-50'
                         }`}
                     >
-                      <s.Icon className="h-3.5 w-3.5" />
                       {s.label}
                     </button>
                   );
@@ -1865,7 +1855,7 @@ function BadgeChip({ id }) {
   );
 }
 
-function Leaderboard({ tasks, now, onOpen }) {
+function Leaderboard({ tasks, now, onOpen, me, onMe }) {
   const { ranking, holders, wins } = computeLeaderboard(tasks);
   const anyPoints = ranking.some((r) => r.points > 0);
 
@@ -1936,43 +1926,78 @@ function Leaderboard({ tasks, now, onOpen }) {
       </section>
 
       <section aria-labelledby="badges-title">
-        <SectionHeader id="badges-title" title="Badges" meta={`Each badge is worth ${POINTS.badge} points while you hold it`} />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          {BADGES.map((b) => {
-            const Icon = BADGE_ICONS[b.id];
-            const h = holders[b.id];
-            return (
-              <div key={b.id} className="rounded-lg border border-zinc-200 bg-surface-card p-4">
-                <span
-                  className={`mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg ${
-                    h.names.length ? 'bg-brand-primary text-white' : 'bg-zinc-100 text-ink-muted'
-                  }`}
+        <SectionHeader
+          id="badges-title"
+          title={me ? 'Your badges' : 'Badges'}
+          meta={
+            me
+              ? `${BADGES.filter((b) => holders[b.id].names.includes(me)).length} of ${BADGES.length} earned so far. Each one is worth ${POINTS.badge} points.`
+              : `Milestones you reach and keep. Each one is worth ${POINTS.badge} points.`
+          }
+        >
+          {me && (
+            <span className="flex items-center gap-2 text-xs text-ink-muted">
+              <Avatar name={me} size="xs" />
+              {me}
+              <button
+                type="button"
+                onClick={() => onMe(null)}
+                className="rounded px-1 font-medium text-brand-accent hover:bg-zinc-200/60"
+              >
+                Not you?
+              </button>
+            </span>
+          )}
+        </SectionHeader>
+        {!me ? (
+          <div className="max-w-xl rounded-lg border border-zinc-200 bg-surface-card p-4">
+            <WhoAreYou prompt="Who are you? Pick yourself to see the badges you've earned and how close you are to the rest." onPick={onMe} />
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            {BADGES.map((b) => {
+              const Icon = BADGE_ICONS[b.id];
+              const mine = holders[b.id].people.find((p) => p.name === me) ?? { count: 0 };
+              const earned = mine.count >= b.goal;
+              const shown = Math.min(mine.count, b.goal);
+              return (
+                <div
+                  key={b.id}
+                  className={`rounded-lg border bg-surface-card p-4 ${earned ? 'border-brand-primary/40' : 'border-zinc-200'}`}
                 >
-                  <Icon className="h-5 w-5" />
-                </span>
-                <p className="text-sm font-semibold text-ink-primary">{b.name}</p>
-                <p className="mb-3 text-xs text-ink-muted">{b.rule}</p>
-                {h.names.length ? (
-                  <div className="flex items-center gap-2">
-                    <span className="flex -space-x-1.5">
-                      {h.names.map((n) => (
-                        <span key={n} className="rounded-full ring-2 ring-surface-card">
-                          <Avatar name={n} size="sm" />
-                        </span>
-                      ))}
-                    </span>
-                    <span className="text-xs text-ink-primary">
-                      {h.names.join(' & ')}
-                      <span className="block text-ink-muted">{b.fmt(h.value)}</span>
-                    </span>
-                  </div>
-                ) : (
-                  <p className="text-xs text-ink-muted">Up for grabs</p>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                  <span
+                    className={`mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg ${
+                      earned ? 'bg-brand-primary text-white' : 'bg-zinc-100 text-ink-muted'
+                    }`}
+                  >
+                    <Icon className="h-5 w-5" />
+                  </span>
+                  <p className={`text-sm font-semibold ${earned ? 'text-ink-primary' : 'text-ink-muted'}`}>{b.name}</p>
+                  <p className="mb-3 text-xs text-ink-muted">{b.rule}</p>
+                  {earned ? (
+                    <p className="text-xs font-medium text-chip-safe">Earned</p>
+                  ) : (
+                    <div>
+                      <div
+                        className="h-1.5 overflow-hidden rounded-full bg-zinc-200"
+                        role="progressbar"
+                        aria-label={`${b.name} progress`}
+                        aria-valuemin={0}
+                        aria-valuemax={b.goal}
+                        aria-valuenow={shown}
+                      >
+                        <div className="h-full rounded-full bg-brand-primary" style={{ width: `${(shown / b.goal) * 100}%` }} />
+                      </div>
+                      <p className="mt-1.5 text-xs tabular-nums text-ink-muted">
+                        {shown} of {b.goal} {b.unit}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1fr_20rem]">
@@ -2016,7 +2041,7 @@ function Leaderboard({ tasks, now, onOpen }) {
               ['Close a bug', POINTS.bug],
               ['Finish by the due date', POINTS.onTime],
               ['Leave a written briefing', POINTS.context],
-              ['Hold a badge', POINTS.badge],
+              ['Earn a badge', POINTS.badge],
             ].map(([label, pts]) => (
               <div key={label} className="flex items-center justify-between px-4 py-2">
                 <dt className="text-ink-muted">{label}</dt>
@@ -2416,8 +2441,231 @@ function DuckIcon({ className }) {
   );
 }
 
-function RubberDuck({ tasks, onSaveNotes, onCopy }) {
+/* ---------------------------------------------------------------------------
+ * Duck progress — the duck's other job: a daily or weekly overview, worked out
+ * from the board, so every fact is exact and it works without the local AI.
+ * ------------------------------------------------------------------------ */
+
+const dayOfTimestamp = (ts) => (ts ? toISODate(new Date(ts)) : null);
+
+/** One teammate's progress for 'day' (today) or 'week' (Mon–Sun containing today). */
+function progressSummary(allTasks, period, today, person) {
+  const start = period === 'day' ? today : startOfWeek(today);
+  const end = period === 'day' ? today : addDays(start, 6);
+  const within = (iso) => Boolean(iso) && iso >= start && iso <= end;
+  const stage = (id) => STAGES.find((s) => s.id === id)?.label ?? id;
+
+  // Finished work counts for whoever finished it; everything else for its assignee.
+  const done = allTasks
+    .filter((t) => t.status === 'done' && completionOf(t).by === person && within(dayOfTimestamp(completionOf(t).at)))
+    .sort((a, b) => (completionOf(b).at > completionOf(a).at ? 1 : -1));
+  const mine = allTasks.filter((t) => t.assignee === person);
+  const open = mine.filter((t) => t.status !== 'done');
+  const moved = open.filter((t) => within(dayOfTimestamp(t.updatedAt)));
+  const created = mine.filter((t) => within(t.createdDate) && t.status !== 'done');
+  const overdue = open.filter((t) => t.dueDate && t.dueDate < today);
+  const soonEnd = period === 'day' ? addDays(today, 1) : end;
+  const dueSoon = open
+    .filter((t) => t.dueDate && t.dueDate >= today && t.dueDate <= soonEnd)
+    .sort((a, b) => (a.dueDate > b.dueDate ? 1 : -1));
+  const points = done.reduce((sum, t) => sum + taskPoints(t).total, 0);
+  const bugs = done.filter((t) => t.type === 'bug').length;
+
+  const fmt = (iso, opts) => parseISODate(iso).toLocaleDateString('en-GB', opts);
+  const rangeLabel =
+    period === 'day'
+      ? fmt(today, { weekday: 'long', day: 'numeric', month: 'short' })
+      : `${fmt(start, { day: 'numeric', month: 'short' })} – ${fmt(end, { day: 'numeric', month: 'short' })}`;
+  const when = period === 'day' ? 'today' : 'this week';
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+  let headline;
+  if (done.length) {
+    headline = `Quack! You finished ${plural(done.length, 'task')} ${when}${bugs ? `, including ${plural(bugs, 'bug')}` : ''}.`;
+  } else if (moved.length) {
+    headline = `Nothing finished ${when} yet, but you moved ${plural(moved.length, 'task')} forward.`;
+  } else if (open.length) {
+    headline = `Quiet ${period === 'day' ? 'day' : 'week'} so far. Pick one small task and I'll cheer.`;
+  } else {
+    headline = `Nothing on your plate. Grab a task from To Do?`;
+  }
+  if (overdue.length) headline += ` ${plural(overdue.length, 'task')} of yours ${overdue.length === 1 ? 'is' : 'are'} overdue.`;
+
+  const sections = [
+    {
+      id: 'done',
+      title: 'You finished',
+      items: done.map((t) => ({ task: t, meta: t.type === 'bug' ? 'bug' : 'feature' })),
+      empty: `Nothing finished ${when} yet.`,
+    },
+    { id: 'moved', title: 'You moved forward', items: moved.map((t) => ({ task: t, meta: stage(t.status) })) },
+    { id: 'new', title: 'New for you', items: created.map((t) => ({ task: t, meta: stage(t.status) })) },
+    { id: 'overdue', title: 'Overdue', tone: 'overdue', items: overdue.map((t) => ({ task: t, meta: `due ${shortDate(t.dueDate)}` })) },
+    {
+      id: 'soon',
+      title: period === 'day' ? 'Due today or tomorrow' : 'Still due this week',
+      items: dueSoon.map((t) => ({ task: t, meta: t.dueDate === today ? 'today' : shortDate(t.dueDate) })),
+    },
+  ];
+
+  // A paste-ready standup in the first person, written from the board so every fact is exact.
+  const q = (t) => `"${t.title}"`;
+  const working = open.filter((t) => t.status !== 'todo');
+  const watch = [
+    ...overdue.map((t) => `${q(t)} is overdue (due ${shortDate(t.dueDate)}).`),
+    ...dueSoon.map((t) => `${q(t)} is due ${t.dueDate === today ? 'today' : shortDate(t.dueDate)}.`),
+  ];
+  const standup = [
+    `${person}'s standup: ${when}, ${rangeLabel}`,
+    '',
+    `Done: ${done.length ? done.map(q).join('; ') + '.' : `nothing finished ${when} yet.`}`,
+    `Working on: ${
+      working.length ? working.map((t) => `${q(t)} (${stage(t.status)})`).join('; ') + '.' : 'nothing in progress.'
+    }`,
+    `Next up: ${
+      open.filter((t) => t.status === 'todo').map(q).join('; ') || 'nothing in To Do.'
+    }`,
+    `Blockers / watch out: ${watch.length ? watch.join(' ') : 'none.'}`,
+  ].join('\n');
+
+  return { rangeLabel, headline, sections, points, openCount: open.length, standup };
+}
+
+/** "Who are you?" — a teammate picker used wherever the app shows one person's view. */
+function WhoAreYou({ prompt, onPick, bubble }) {
+  return (
+    <div>
+      <p className={bubble ? `mb-3 ${bubble}` : 'mb-3 text-sm text-ink-primary'}>{prompt}</p>
+      <div className="grid gap-1.5 sm:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]">
+        {TEAM.map((name) => (
+          <button
+            key={name}
+            type="button"
+            onClick={() => onPick(name)}
+            className="flex items-center gap-2 rounded-md border border-zinc-200 bg-surface-card px-3 py-2 text-left text-sm font-medium text-ink-primary hover:border-brand-primary/40 hover:bg-zinc-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40"
+          >
+            <Avatar name={name} size="sm" />
+            {name}
+          </button>
+        ))}
+      </div>
+      <p className="mt-2 text-[11px] text-ink-muted">Remembered in this browser. You can change it any time.</p>
+    </div>
+  );
+}
+
+function DuckProgress({ period, onPeriod, tasks, today, bubble, onOpen, onCopy, me, onMe }) {
+  const person = me;
+  const setMe = onMe;
+  const [showStandup, setShowStandup] = useState(false);
+
+  if (!person) {
+    return <WhoAreYou prompt="Quack! Who are you? I'll show just your progress." onPick={setMe} bubble={bubble} />;
+  }
+
+  const summary = progressSummary(tasks, period, today, person);
+
+  return (
+    <div>
+      <div className="mb-3 flex items-center gap-2 rounded-md bg-zinc-50 px-2 py-1.5 ring-1 ring-zinc-200">
+        <Avatar name={person} size="xs" />
+        <span className="flex-1 text-xs font-medium text-ink-primary">{person}</span>
+        <button
+          type="button"
+          onClick={() => setMe(null)}
+          className="shrink-0 rounded px-1 text-[11px] font-medium text-brand-accent hover:bg-zinc-100"
+        >
+          Not you?
+        </button>
+      </div>
+
+      <div role="radiogroup" aria-label="Summary period" className="mb-3 grid grid-cols-2 gap-0.5 rounded-lg bg-zinc-200/60 p-0.5">
+        {[
+          { id: 'day', label: 'Today' },
+          { id: 'week', label: 'This week' },
+        ].map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            role="radio"
+            aria-checked={period === p.id}
+            onClick={() => onPeriod(p.id)}
+            className={`rounded-md py-1 text-xs transition-colors ${
+              period === p.id ? 'bg-surface-card font-medium text-ink-primary shadow-sm' : 'text-ink-muted hover:text-ink-primary'
+            }`}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+
+      <p className={`mb-1 ${bubble}`}>{summary.headline}</p>
+      <p className="mb-3 text-[11px] text-ink-muted">
+        {summary.rangeLabel}. {summary.openCount} open, {summary.points} points earned.
+      </p>
+
+      <div className="max-h-64 space-y-3 overflow-y-auto pr-1">
+        {summary.sections
+          .filter((s) => s.items.length || s.empty)
+          .map((s) => (
+            <section key={s.id} aria-label={s.title}>
+              <h3 className={`mb-1 text-[11px] font-semibold ${s.tone === 'overdue' ? 'text-chip-overdue' : 'text-ink-muted'}`}>
+                {s.title}
+                {s.items.length > 0 && <span className="ml-1 font-normal">{s.items.length}</span>}
+              </h3>
+              {s.items.length === 0 ? (
+                <p className="text-xs text-ink-muted">{s.empty}</p>
+              ) : (
+                <ul className="space-y-1">
+                  {s.items.map(({ task, meta }) => (
+                    <li key={task.id}>
+                      <button
+                        type="button"
+                        onClick={() => onOpen(task)}
+                        className={`flex w-full items-center gap-2 rounded-md border border-l-4 border-zinc-200 ${typeStyle(task.type).stripe} bg-surface-card px-2 py-1 text-left hover:bg-zinc-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40`}
+                      >
+                        <Avatar name={task.assignee} size="xs" />
+                        <span className="min-w-0 flex-1 truncate text-xs text-ink-primary">{task.title}</span>
+                        <span className="shrink-0 text-[11px] text-ink-muted">{meta}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ))}
+      </div>
+
+      {showStandup && (
+        <pre className="mt-3 max-h-48 overflow-y-auto whitespace-pre-wrap rounded-md bg-zinc-50 p-2 font-sans text-xs leading-relaxed text-ink-primary ring-1 ring-zinc-200">
+          {summary.standup}
+        </pre>
+      )}
+
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setShowStandup((v) => !v)}
+          aria-expanded={showStandup}
+          className="rounded-md px-2 py-1.5 text-xs text-ink-muted hover:bg-zinc-100 hover:text-ink-primary"
+        >
+          {showStandup ? 'Hide standup' : 'Preview standup'}
+        </button>
+        <button
+          type="button"
+          onClick={() => onCopy(summary.standup)}
+          className="rounded-md bg-brand-primary px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
+        >
+          Copy my standup
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function RubberDuck({ tasks, today, me, onMe, onOpenTask, onSaveNotes, onCopy }) {
   const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState(null); // null = menu; 'day' | 'week' = progress; 'debug'
   const [cardId, setCardId] = useState(null); // null = not picked yet; 'none' = not on the board
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState({});
@@ -2544,6 +2792,7 @@ function RubberDuck({ tasks, onSaveNotes, onCopy }) {
 
   const reset = () => {
     aiAbort.current?.abort();
+    setMode(null);
     setAnswers({});
     setStep(0);
     setCardId(null);
@@ -2560,18 +2809,23 @@ function RubberDuck({ tasks, onSaveNotes, onCopy }) {
   ];
 
   const bubble = 'rounded-lg rounded-bl-none bg-[#FFF4CC] px-3 py-2 text-sm text-[#5C4400]';
-  const subtitle = picking
-    ? 'Pick a card first'
-    : finished
-      ? 'All four answered'
-      : `Question ${step + 1} of ${DUCK_QUESTIONS.length}`;
+  const subtitle =
+    mode === null
+      ? 'What do you need?'
+      : mode !== 'debug'
+        ? 'Progress summary'
+        : picking
+          ? 'Debugging: pick a card first'
+          : finished
+            ? 'Debugging: all four answered'
+            : `Debugging: question ${step + 1} of ${DUCK_QUESTIONS.length}`;
 
   return (
     <div className="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-3">
       {open && (
         <section
           role="dialog"
-          aria-label="Rubber duck debugger"
+          aria-label="Rubber duck"
           className="w-[min(24rem,calc(100vw-2.5rem))] rounded-xl border border-zinc-200 bg-surface-card p-4 shadow-lg"
         >
           <header className="mb-3 flex items-start justify-between gap-3">
@@ -2579,6 +2833,16 @@ function RubberDuck({ tasks, onSaveNotes, onCopy }) {
               <h2 className="font-display text-sm font-semibold text-ink-primary">Rubber duck</h2>
               <p className="text-[11px] text-ink-muted">{subtitle}</p>
             </div>
+            <span className="flex items-center gap-1">
+            {mode !== null && (
+              <button
+                type="button"
+                onClick={() => setMode(null)}
+                className="rounded-md px-1.5 py-1 text-[11px] font-medium text-ink-muted hover:bg-zinc-100 hover:text-ink-primary"
+              >
+                Menu
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setOpen(false)}
@@ -2587,8 +2851,47 @@ function RubberDuck({ tasks, onSaveNotes, onCopy }) {
             >
               <CloseIcon className="h-4 w-4" />
             </button>
+            </span>
           </header>
 
+          {mode === null ? (
+            <div>
+              <p className={`mb-3 ${bubble}`}>Quack! Want to see your progress, or talk through a bug?</p>
+              <div className="grid gap-1.5">
+                {[
+                  { id: 'day', label: "Today's progress", hint: 'What you finished, moved and have due today' },
+                  { id: 'week', label: "This week's progress", hint: 'Your week so far, Monday to Sunday' },
+                  { id: 'debug', label: 'Debug a bug', hint: 'Explain it to the duck, one question at a time' },
+                ].map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    onClick={() => {
+                      setMode(o.id);
+                      quack();
+                    }}
+                    className="rounded-md border border-zinc-200 bg-surface-card px-3 py-2 text-left hover:border-brand-primary/40 hover:bg-zinc-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40"
+                  >
+                    <span className="block text-sm font-medium text-ink-primary">{o.label}</span>
+                    <span className="block text-[11px] text-ink-muted">{o.hint}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : mode !== 'debug' ? (
+            <DuckProgress
+              period={mode}
+              onPeriod={setMode}
+              tasks={tasks}
+              today={today}
+              bubble={bubble}
+              onOpen={onOpenTask}
+              onCopy={onCopy}
+              me={me}
+              onMe={onMe}
+            />
+          ) : (
+          <>
           {!picking && (
             <div className="mb-3 flex items-center gap-2 rounded-md bg-zinc-50 px-2 py-1.5 ring-1 ring-zinc-200">
               {card ? (
@@ -2764,6 +3067,7 @@ function RubberDuck({ tasks, onSaveNotes, onCopy }) {
                   type="button"
                   onClick={() => {
                     reset();
+                    setMode('debug');
                     quack();
                   }}
                   className="rounded-md px-2 py-1.5 text-xs text-ink-muted hover:bg-zinc-100"
@@ -2795,6 +3099,8 @@ function RubberDuck({ tasks, onSaveNotes, onCopy }) {
               </div>
             </div>
           )}
+          </>
+          )}
         </section>
       )}
 
@@ -2805,8 +3111,8 @@ function RubberDuck({ tasks, onSaveNotes, onCopy }) {
           setOpen((o) => !o);
         }}
         aria-expanded={open}
-        aria-label={open ? 'Close the rubber duck' : 'Ask the rubber duck for help debugging'}
-        title="Rubber duck debugger"
+        aria-label={open ? 'Close the rubber duck' : 'Open the rubber duck: progress summary or debugging help'}
+        title="Rubber duck"
         className="flex h-14 w-14 items-center justify-center rounded-full bg-surface-card shadow-lg ring-1 ring-zinc-200 transition hover:-translate-y-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/50"
       >
         <span className={quacking ? 'duck-quack' : ''} onAnimationEnd={() => setQuacking(false)}>
@@ -2816,6 +3122,8 @@ function RubberDuck({ tasks, onSaveNotes, onCopy }) {
     </div>
   );
 }
+
+const ME_KEY = 'grabit.me';
 
 export default function App() {
   const [tasks, setTasks] = useLocalStorage('vibetracker.tasks', SEED_TASKS);
@@ -2910,7 +3218,7 @@ export default function App() {
   };
   const copyDuckNotes = async (text) => {
     const ok = await copyText(text);
-    showToast(ok ? 'Notes copied.' : "Couldn't copy — check clipboard permissions.");
+    showToast(ok ? 'Copied to clipboard.' : "Couldn't copy — check clipboard permissions.");
   };
 
   const handOff = (id, name) => {
@@ -2959,6 +3267,26 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [view, setView] = useState('tracker'); // 'tracker' | 'leaderboard'
   const [boardView, setBoardView] = useState('board'); // 'board' | 'week' | 'month'
+
+  // Who is using this browser — picked once, used by the duck's progress view and the badges.
+  // Saved per browser, but not synced live between tabs, so two tabs can be two people.
+  const [me, setMeState] = useState(() => {
+    try {
+      const v = JSON.parse(window.localStorage.getItem(ME_KEY));
+      return TEAM.includes(v) ? v : null;
+    } catch {
+      return null;
+    }
+  });
+  const setMe = (name) => {
+    setMeState(name);
+    try {
+      if (name) window.localStorage.setItem(ME_KEY, JSON.stringify(name));
+      else window.localStorage.removeItem(ME_KEY);
+    } catch {
+      /* private mode — keep it for this visit only */
+    }
+  };
   const searchRef = useRef(null);
   const now = useNow();
 
@@ -3046,7 +3374,7 @@ export default function App() {
 
         <main className="mx-auto max-w-[1400px] space-y-10 px-4 pb-16 pt-6 sm:px-6">
           {view === 'leaderboard' ? (
-            <Leaderboard tasks={tasks} now={now} onOpen={setEditing} />
+            <Leaderboard tasks={tasks} now={now} onOpen={setEditing} me={me} onMe={setMe} />
           ) : (
           <>
           <DrivingStrip tasks={tasks} onOpen={setEditing} />
@@ -3137,7 +3465,7 @@ export default function App() {
         />
       )}
 
-      <RubberDuck tasks={tasks} onSaveNotes={saveDuckNotes} onCopy={copyDuckNotes} />
+      <RubberDuck tasks={tasks} today={today} me={me} onMe={setMe} onOpenTask={setEditing} onSaveNotes={saveDuckNotes} onCopy={copyDuckNotes} />
       <Toast toast={toast} />
       <LiveLayer peers={presence.peers} ripples={presence.ripples} />
     </div>
